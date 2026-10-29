@@ -15,6 +15,7 @@ import openfl.text.TextField;
 	The OpenFL display list of a window's stage. Uninteresting containers are flattened away so the tree stays short.
 	Every window the app opens with `Lib.application.createWindow` has its own stage, so each is described on its own.
 **/
+@:access(openfl.display.DisplayObject)
 class OpenFLAdapter extends Adapter {
 	public function new(name = "openfl") {
 		super(name);
@@ -105,7 +106,41 @@ class OpenFLAdapter extends Adapter {
 		if (text != null) node.text = text;
 		if (enabled != null) node.enabled = enabled;
 		if (stage.focus == object) node.focused = true;
+		// Whether a click reaches it, for what can be clicked and for text, which is what an agent finds a control by.
+		if (object.visible && (text != null || interactive(object))) {
+			var at = reach(object, stage, node);
+			if (at == null) node.covered = true;
+			else if (at.x != node.x + Math.round(node.width / 2) || at.y != node.y + Math.round(node.height / 2)) node.at = at;
+		}
 		return node;
+	}
+
+	/**
+		A point on the stage where a click reaches `object`: its centre if nothing covers it, else the first of a 5 by 5
+		grid. Each point goes through the hit test OpenFL routes a real click with, which honours scrollRect and masks,
+		so a row scrolled out of its list is covered. A click taken by a container with `mouseChildren` off reaches the
+		children it is taken for: a button's label is clicked by clicking the button.
+	**/
+	function reach(object:DisplayObject, stage:Stage, node:TreeNode):Null<{x:Int, y:Int}> {
+		var left = Math.max(0, node.x), top = Math.max(0, node.y);
+		var right = Math.min(stage.stageWidth, node.x + node.width), bottom = Math.min(stage.stageHeight, node.y + node.height);
+		if (right <= left || bottom <= top) return null;
+		var points = [{x: node.x + Math.round(node.width / 2), y: node.y + Math.round(node.height / 2)}];
+		for (row in 0...5) for (column in 0...5)
+			points.push({x: Math.round(left + (right - left) * (column + 0.5) / 5), y: Math.round(top + (bottom - top) * (row + 0.5) / 5)});
+		for (point in points) {
+			var stack:Array<DisplayObject> = [];
+			if (!stage.__hitTest(point.x, point.y, true, stack, true, stage) || stack.length == 0) continue;
+			var target = stack[stack.length - 1];
+			var hit = target;
+			while (hit != null && hit != object) hit = hit.parent;
+			if (hit != null) return point;
+			if (Std.isOfType(target, DisplayObjectContainer)) {
+				var container:DisplayObjectContainer = cast target;
+				if (!container.mouseChildren && container.contains(object)) return point;
+			}
+		}
+		return null;
 	}
 
 	function textOf(object:DisplayObject):Null<String> {

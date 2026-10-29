@@ -33,6 +33,11 @@
   `onKeyDownPrecise`/`onKeyUpPrecise` with a nanosecond timestamp; Friday Night Funkin' reads note hits only from
   those. lime-agent dispatches them too, stamped from the clock that game compares against, whenever the window has
   them. They are found by name, so stock Lime is unaffected and no fork is needed to compile.
+- The OpenFL and Feathers UI trees say whether a click reaches a node, as the Graphaxe tree does: `covered` when no
+  point of it reaches it, `at` when its centre does not and another point does. Each point goes through OpenFL's own
+  click hit test, so a row scrolled out of a list, or drawn over, is covered. A click taken by a container whose
+  `mouseChildren` is off counts as reaching the children it is taken for, so a button's label is not called covered.
+  Checked for objects that can be clicked and for objects with text, since text is what an agent finds a control by.
 
 ### Fixed
 
