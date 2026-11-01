@@ -11,13 +11,26 @@ import openfl.display.Stage;
 import openfl.events.UncaughtErrorEvent;
 import openfl.text.TextField;
 
-/** The OpenFL display list. Uninteresting containers are flattened away so the tree stays short. */
+/**
+	The OpenFL display list of a window's stage. Uninteresting containers are flattened away so the tree stays short.
+	Every window the app opens with `Lib.application.createWindow` has its own stage, so each is described on its own.
+**/
 class OpenFLAdapter extends Adapter {
 	public function new(name = "openfl") {
 		super(name);
 	}
 
+	override public function handles(target:lime.ui.Window):Bool {
+		return stageOf(target) != null;
+	}
+
 	function stage():Null<Stage> {
+		return stageOf(window);
+	}
+
+	static function stageOf(target:Null<lime.ui.Window>):Null<Stage> {
+		if (target != null && Std.isOfType(target, openfl.display.Window)) return (cast target : openfl.display.Window).stage;
+		if (target != null && target != Lib.application.window) return null;
 		return Lib.current == null ? null : Lib.current.stage;
 	}
 

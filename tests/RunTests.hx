@@ -272,7 +272,7 @@ class RunTests {
 		check(Reflect.fields(rpc("ping").result).length == 0, "ping");
 		check(rpc("no/such/method").error.code == -32601, "unknown method");
 		var names = [for (t in (rpc("tools/list").result.tools : Array<Dynamic>)) t.name];
-		var expected = ["list_apps", "screenshot", "ui_tree", "click", "drag", "type", "key", "scroll", "logs", "errors", "wait_idle"];
+		var expected = ["list_apps", "list_windows", "screenshot", "ui_tree", "click", "drag", "type", "key", "scroll", "logs", "errors", "wait_idle"];
 		check(names.join(",") == expected.join(","), "tool list: " + names.join(","));
 		ok("MCP handshake, ping, unknown methods and the tool list");
 
@@ -392,6 +392,9 @@ class RunTests {
 		check(find("name").text == "Ada" && find("status").text == "Saved Ada", "typed and saved: " + Json.stringify(nodes));
 		ok("clicking tree coordinates and typing drive Feathers controls");
 
+		dialogWindow(entry, info, center(find("rename")));
+		nodes = call(entry, "tree").nodes;
+
 		var crash = center(find("crash"));
 		try send(entry, [{type: "mouse_move", x: crash.x, y: crash.y}, {type: "mouse_down", x: crash.x, y: crash.y}, {type: "mouse_up", x: crash.x, y: crash.y}]) catch (_:Dynamic) {}
 		var path = Path.join([registry, entry.pid + ".crash.json"]);
@@ -401,6 +404,99 @@ class RunTests {
 		check((record.logs : Array<String>).filter(l -> l == "[error] feathers crash").length == 1, "OpenFL's uncaught error and the crash are one error");
 		ok("an uncaught error in an OpenFL handler is recorded once, as the crash");
 		close(app);
+	}
+
+	/** The sample's Rename dialog is a native window with its own OpenFL stage, as REM's dialogs are on the desktop. */
+	static function dialogWindow(entry:Dynamic, info:Dynamic, rename:Dynamic):Void {
+		function click(at:Dynamic, ?window:Dynamic):Dynamic {
+			var request:Dynamic = {events: [{type: "mouse_move", x: at.x, y: at.y}, {type: "mouse_down", x: at.x, y: at.y}, {type: "mouse_up", x: at.x, y: at.y}]};
+			if (window != null) request.window = window;
+			return call(entry, "input", request);
+		}
+		function center(node:Dynamic):Dynamic return {x: node.x + node.width / 2, y: node.y + node.height / 2};
+		function named(nodes:Array<Dynamic>, name:String):Dynamic {
+			var found = nodes.filter(n -> n.name == name);
+			check(found.length == 1, 'one node named $name in ' + Json.stringify(nodes));
+			return found[0];
+		}
+		var mainId:Int = info.window.id;
+		var listed:Array<Dynamic> = call(entry, "windows").windows;
+		check(listed.length == 1 && listed[0].id == mainId && listed[0].main == true && listed[0].title == "Lime Agent Feathers Sample", "one window: " + Json.stringify(listed));
+		check((info.capabilities : Array<String>).indexOf("windows") >= 0 && info.windows == 1, "info names the windows capability and count");
+
+		click(rename);
+		call(entry, "wait_idle");
+		listed = call(entry, "windows").windows;
+		var dialogs = listed.filter(w -> w.main == false);
+		check(listed.length == 2 && dialogs.length == 1 && dialogs[0].title == "Rename", "the dialog is listed: " + Json.stringify(listed));
+		var dialog = dialogs[0];
+		var scale:Float = dialog.scale;
+		check(dialog.viewWidth == Math.round(320 * scale) && dialog.viewHeight == Math.round(180 * scale) && dialog.id != mainId, "dialog size and id");
+		check(Std.isOfType(dialog.x, Int) && Std.isOfType(dialog.y, Int), "dialog position");
+		ok("windows lists every open window with its id, title, size, position and which is the main one");
+
+		var main:Array<Dynamic> = call(entry, "tree").nodes;
+		named(main, "rename");
+		check(main.filter(n -> n.name == "new-name").length == 0, "without a window, the tree is the main window's");
+		var tree = call(entry, "tree", {window: "Rename"});
+		check(tree.window == dialog.id && tree.width == dialog.viewWidth && tree.adapter == "feathersui", "the dialog's own tree, by title");
+		var field = named(tree.nodes, "new-name"), confirm = named(tree.nodes, "ok");
+		check(call(entry, "tree", {window: dialog.id}).window == dialog.id, "the dialog's tree by id");
+		var shot = call(entry, "screenshot", {window: dialog.id});
+		var image = png(shot.pngBase64);
+		check(shot.window == dialog.id && image.width == dialog.viewWidth && image.height == dialog.viewHeight, "the dialog's screenshot is the dialog's size");
+		ok("tree and screenshot take a window by id or title and describe that window's own stage");
+
+		var typed = click(center(field), dialog.id);
+		check(typed.window == dialog.id, "input names its window");
+		call(entry, "input", {window: dialog.id, events: [{type: "text", text: "Grace"}]});
+		check(named(call(entry, "tree", {window: dialog.id}).nodes, "new-name").text == "Grace", "typing reaches the dialog's field");
+		check(named(call(entry, "tree").nodes, "name").text == "Ada", "and not the main window's");
+		ok("input goes through the dialog window's own signals");
+
+		expectError(entry, "tree", {window: 999}, 404, "window_not_found");
+		expectError(entry, "screenshot", {window: "No such window"}, 404, "window_not_found");
+		expectError(entry, "tree", {window: true}, 400, "bad_request");
+		var closing = click(center(confirm), dialog.id);
+		check(closing.windowClosed == true, "a click that closes its window succeeds and says the window closed: " + Json.stringify(closing));
+		var after = call(entry, "wait_idle", {window: dialog.id});
+		check(after.idle == true && after.windowClosed == true, "wait_idle on a closed window still waits and says so: " + Json.stringify(after));
+		check((call(entry, "windows").windows : Array<Dynamic>).length == 1, "the dialog is gone from the list");
+		expectError(entry, "tree", {window: dialog.id}, 410, "window_closed");
+		expectError(entry, "screenshot", {window: "Rename"}, 410, "window_closed");
+		expectError(entry, "input", {window: dialog.id, events: [{type: "text", text: "x"}]}, 410, "window_closed");
+		check(named(call(entry, "tree").nodes, "status").text == "Renamed to Grace", "the main window saw the dialog's result");
+		ok("a window that closes is reported as closed (410), an unknown one as not found (404), never as a crash");
+
+		// The same through the MCP tools.
+		click(rename);
+		call(entry, "wait_idle");
+		var mcp = new Mcp(root);
+		var windows = mcp.tool("list_windows");
+		var id = ~/  ([0-9]+) "Rename": /;
+		check(!windows.isError && windows.text.indexOf(" (main): ") >= 0 && id.match(windows.text), "list_windows: " + windows.text);
+		var dialogId = id.matched(1);
+		var outline = mcp.tool("ui_tree", {window: dialogId});
+		check(outline.text.indexOf('window $dialogId') >= 0 && outline.text.indexOf("TextInput #new-name") >= 0, "ui_tree with a window: " + outline.text);
+		var box = ~/TextInput #new-name \[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\]/;
+		check(box.match(outline.text), "new-name bounds");
+		var fx = Std.parseInt(box.matched(1)) + 10, fy = Std.parseInt(box.matched(2)) + 5;
+		check(!mcp.tool("click", {window: "Rename", x: fx, y: fy}).isError, "click in a window by title");
+		check(!mcp.tool("type", {window: dialogId, text: "Hopper"}).isError, "type in a window by id");
+		check(mcp.tool("ui_tree", {window: "Rename"}).text.indexOf('#new-name "Hopper"') >= 0, "typed into the dialog through MCP");
+		var shot = mcp.tool("screenshot", {window: dialogId});
+		check(shot.image != null && shot.text.indexOf('window $dialogId') >= 0, "screenshot of a window: " + shot.text);
+		var button = ~/Button #ok "OK" \[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\]/;
+		check(button.match(mcp.tool("ui_tree", {window: dialogId}).text), "OK bounds");
+		var pressed = mcp.tool("click", {window: dialogId, x: Std.parseInt(button.matched(1)) + 5, y: Std.parseInt(button.matched(2)) + 5});
+		check(!pressed.isError && pressed.text.indexOf("closed") >= 0, "the click that closes the dialog: " + pressed.text);
+		var waited = mcp.tool("wait_idle", {window: dialogId});
+		check(!waited.isError && waited.text.indexOf("has closed") >= 0, "wait_idle on the closed dialog: " + waited.text);
+		var gone = mcp.tool("ui_tree", {window: dialogId});
+		check(gone.isError && gone.text.indexOf("has closed") >= 0 && gone.text.indexOf("Open windows") >= 0, "a closed window through MCP: " + gone.text);
+		check(mcp.tool("list_apps").text.indexOf("windows") < 0, "list_apps counts windows only when there are several");
+		mcp.close();
+		ok("list_windows, and a window argument on ui_tree, screenshot, click, type and wait_idle, work through MCP");
 	}
 
 	// Graphaxe

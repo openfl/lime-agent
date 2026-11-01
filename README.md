@@ -107,7 +107,8 @@ To see what the MCP server sees, run `haxelib run lime-agent list` in a terminal
 | Tool | What it does |
 | --- | --- |
 | `list_apps` | Running apps with lime-agent on, their window size, whether input is allowed, and recent crashes |
-| `screenshot` | The app's window as an image |
+| `list_windows` | The app's open windows: id, title, size, position, which is the main one and which has focus |
+| `screenshot` | One of the app's windows as an image |
 | `ui_tree` | The UI as an outline: kind, name, label, text and bounds of each control or game object, and whether a click reaches it |
 | `click` | Click at a point (left, right or middle; double-click) |
 | `drag` | Press at one point, move to another one frame at a time and release there: drag and drop, sliders, selections |
@@ -119,6 +120,8 @@ To see what the MCP server sees, run `haxelib run lime-agent list` in a terminal
 | `wait_idle` | Wait until the app has handled the input and settled |
 
 Coordinates are pixels in the screenshot, so an agent clicks where it sees something. In `ui_tree`, an object a click cannot reach says so: `no-pointer` when it lets clicks through, `covered` when other objects cover all of it, and `click at x,y` when its centre is covered but another point is not. With one app running, tools use it; with several, they take an `app` argument (the pid or part of the name).
+
+An app can have several windows, such as dialogs opened as windows of their own with OpenFL's `Lib.application.createWindow`. `list_windows` shows them, and `screenshot`, `ui_tree`, `click`, `drag`, `type`, `key`, `scroll` and `wait_idle` take a `window` argument (an id from `list_windows`, or part of its title) to act on one. Without it they act on the main window. A window that has closed is reported as closed, with the windows that are still open.
 
 Input goes through Lime's own window events, the same path as a real mouse and keyboard, so your app's handlers run exactly as they would for a person.
 
@@ -177,7 +180,7 @@ LimeAgent.addCommand("restart_level", args -> {       // an action agents can ru
 	return {ok: true};
 });
 LimeAgent.reportError(error);                         // an error you caught but want the agent to see
-LimeAgent.capture = window -> renderer.capture();     // for renderers readPixels cannot see (Vulkan)
+LimeAgent.capture = window -> renderer.capture(window); // for renderers readPixels cannot see (Vulkan); any of the app's windows
 LimeAgent.addAdapter(new MyTreeAdapter());            // a UI tree for a custom framework
 LimeAgent.label = object -> object is Card ? (cast object : Card).id : null; // names game objects in ui_tree ("card KH")
 ```

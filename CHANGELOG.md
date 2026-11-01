@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 - 2026-11-01
+
+### Added
+
+- Several windows. A `windows` op and a `list_windows` tool list an app's open windows: id, title, size, position,
+  which is the main one and, once Lime has said, which has focus. `screenshot`, `tree`/`ui_tree`, `input` (`click`,
+  `drag`, `type`, `key`, `scroll`) and `wait_idle` take an optional `window`, an id or a title; without one they act
+  on the main window as before. A window's tree is its own OpenFL stage, its screenshot its own framebuffer and its
+  input goes through its own Lime signals, so dialogs an app opens with `Lib.application.createWindow` can be read
+  and driven. A window that is not open answers 404 `window_not_found`, or 410 `window_closed` when it was open
+  earlier, with the windows still open; an input batch that closes its window succeeds with `windowClosed`.
+- `Adapter.window` and `Adapter.handles(window)`, so an adapter can describe windows besides the main one. An adapter
+  written before 0.4.0 is asked only about the main window. `LimeAgent.capture` is called with the window to capture.
+- `samples/feathers` opens a Rename dialog in a window of its own, and the tests drive it.
+
+### Changed
+
+- Input is sent from a Lime timer at the start of a frame, where real input arrives, not from inside `onUpdate`. Sent
+  from inside it, an app that added a run-once `onUpdate` listener while handling the input lost that listener, so,
+  for one, a dialog that closed itself on the next frame stayed open.
+- The MCP server refuses `window` for an app whose lime-agent is older than 0.4.0, which would otherwise act on its
+  main window.
+
 ## 0.3.1 - 2026-11-01
 
 ### Fixed

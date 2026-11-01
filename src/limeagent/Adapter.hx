@@ -1,6 +1,8 @@
 package limeagent;
 
+import lime.app.Application;
 import lime.graphics.Image;
+import lime.ui.Window;
 
 typedef TreeNode = {
 	kind:String,
@@ -60,8 +62,20 @@ class TreeOptions {
 class Adapter {
 	public var name(default, null):String;
 
+	/** The window the current call is about, set by the agent before each call; the main window unless a request names another. */
+	@:allow(limeagent.Agent)
+	public var window(default, null):Null<Window>;
+
 	public function new(name:String) {
 		this.name = name;
+	}
+
+	/**
+		Whether this adapter can describe `target`. By default only the app's main window, which is all an adapter
+		written before multi-window support (0.4.0) knows about; override it to describe other windows too.
+	**/
+	public function handles(target:Window):Bool {
+		return target == Application.current.window;
 	}
 
 	/** False while the framework has nothing on screen yet. */

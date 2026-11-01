@@ -36,7 +36,7 @@ Host: 127.0.0.1:<port>    (or localhost:<port>)
 
 Refused with 403 before anything else: a wrong or missing token, any `Origin` header, a `Host` that is not loopback with this port (DNS rebinding), a non-JSON content type (form CSRF). Methods other than POST get 405, bodies over 64 KB get 413 (chunked bodies are read, within the same limit). At most 4 connections; a request must arrive within 5 seconds.
 
-Success is HTTP 200 with a JSON object. Failure is a non-200 status with `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 403, `input_disabled` 403, `unknown_op` 404, `bad_request` 400, `too_large` 413, `sensitive` 423, `unsupported` 501 (no tree adapter), `unavailable` 503 (no window, or no frame within 3 seconds), `internal` 500.
+Success is HTTP 200 with a JSON object. Failure is a non-200 status with `{"error": {"code": "...", "message": "..."}}`. Codes: `unauthorized` 403, `input_disabled` 403, `unknown_op` 404, `window_not_found` 404, `window_closed` 410, `bad_request` 400, `too_large` 413, `sensitive` 423, `unsupported` 501 (no tree adapter), `unavailable` 503 (no window, or no frame within 3 seconds), `internal` 500.
 
 Tree nodes leave out what does not apply. `label` is the app's name for the object (`LimeAgent.label`). `hidden` marks an invisible object, listed only with `includeHidden`. `pointer: false` means a click there does not reach it: it, or an ancestor, takes no pointer input. `covered` means it takes input but other objects cover every point of it, and `at` is a point that reaches it when its centre is covered. `more` counts children that `maxNodes` or `maxDepth` left out, and `truncated` says that happened anywhere. The Graphaxe adapter lists every visible object and fills in `pointer`, `covered` and `at` by Graphaxe's own hit test; the OpenFL and Feathers adapters list named, labelled, text and clickable objects and flatten the rest.
 
@@ -44,16 +44,19 @@ All coordinates are **screenshot pixels**: the pixel grid of the PNG that `scree
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `info` | none | `protocol {version, min}`, `app {name, version, pid, title}`, `lime`, `frameworks`, `capabilities`, `window {width, height, scale, viewWidth, viewHeight}`, `frame`, `sensitive`, `busy`, `input`, `lastLog`, `lastError`, `extra` (app-supplied facts, left out while sensitive) |
-| `screenshot` | none | `pngBase64`, `width`, `height` (always the view size) |
-| `tree` | `maxNodes` (default 400), `maxDepth` (default 30), `includeHidden` | `adapter`, `width`, `height`, `truncated`, `nodes`: nested `{kind, name, label, text, x, y, width, height, enabled, focused, hidden, pointer, covered, at, children, more}` |
-| `input` | `events`: 1 to 200 of `{type: mouse_move \| mouse_down \| mouse_up \| wheel \| key_down \| key_up \| text, ...}`; the whole batch is validated before any is sent | `{frame}` once every event has been dispatched and two more frames have run |
+| `info` | none | `protocol {version, min}`, `app {name, version, pid, title}`, `lime`, `frameworks`, `capabilities`, `window {id, width, height, scale, viewWidth, viewHeight}` (the main window), `windows` (how many are open), `frame`, `sensitive`, `busy`, `input`, `lastLog`, `lastError`, `extra` (app-supplied facts, left out while sensitive) |
+| `windows` | none | `windows`: `{id, title, main, x, y, width, height, scale, viewWidth, viewHeight, focused, hidden, minimized}` for each open window (from 0.4.0) |
+| `screenshot` | `window` | `pngBase64`, `width`, `height` (always the view size), `window` |
+| `tree` | `window`, `maxNodes` (default 400), `maxDepth` (default 30), `includeHidden` | `adapter`, `window`, `width`, `height`, `truncated`, `nodes`: nested `{kind, name, label, text, x, y, width, height, enabled, focused, hidden, pointer, covered, at, children, more}` |
+| `input` | `window`, `events`: 1 to 200 of `{type: mouse_move \| mouse_down \| mouse_up \| wheel \| key_down \| key_up \| text, ...}`; the whole batch is validated before any is sent | `{frame, window}` once every event has been dispatched and two more frames have run; `windowClosed` when the window closed after the last one |
 | `logs` | `since` (sequence; 0 for the newest), `limit`, `minLevel` | `entries {seq, time, level, message, source}`, `next`, `dropped` (1000 kept) |
 | `errors` | `since`, `limit` | `entries {seq, time, message, stack, fatal}`, `next`, `dropped` (100 kept) |
-| `wait_idle` | `timeoutMs` (default 5000, max 30000), `quietFrames` (default 3) | `idle`, `frame`, `waitedMs`, and `reason` when not idle |
+| `wait_idle` | `window`, `timeoutMs` (default 5000, max 30000), `quietFrames` (default 3) | `idle`, `frame`, `waitedMs`, and `reason` when not idle; with `window`, `window` and `windowClosed` when it has closed |
 | `command` | `name`, `args` | whatever the app's handler returns |
 
-Input events are dispatched one per frame through the window's own Lime events (`onMouseMove`, `onMouseDown`, `onMouseUp`, `onMouseWheel`, `onKeyDown`, `onKeyUp`, `onTextInput`), so a game polling input every frame sees a down and an up as separate frames. Keys are names (`a`, `enter`, `f5`, `left`...) with `modifiers: ["ctrl", "shift", "alt", "meta"]`. Mouse `button` is `left`, `middle` or `right`. Wheel `dx`/`dy` are steps; a positive `dy` scrolls down (the app sees Lime's usual sign, which is the opposite); `x`/`y` on a wheel event move the pointer first.
+**Windows** (from 0.4.0). An app can have several windows: OpenFL opens one with `Lib.application.createWindow`, each with its own stage, as a desktop app does for a dialog. `windows` lists them; `id` is Lime's window id and `main` marks `Application.current.window`. Lime has no notion of an owner window, so none is reported; `focused` comes from Lime's focus events and is left out until one has arrived. `screenshot`, `tree`, `input` and `wait_idle` take an optional `window`: an id, or a title (exact, else a unique part of it). Without one they act on the main window, as before 0.4.0. Each window has its own view size; screenshot, tree and input coordinates are in the named window's grid, its tree is its own stage's, and its input goes through its own signals. A window that is not open answers 404 `window_not_found`, or 410 `window_closed` when it was open earlier in this run; both list the open windows. A screenshot or input batch whose window closes before it is done answers 410, except an input batch whose events were all sent, which succeeds with `windowClosed: true`: closing is often what the input was for, like OK in a dialog. `wait_idle` with a closed window still waits and reports `windowClosed`.
+
+Input events are dispatched one per frame through the window's own Lime events (`onMouseMove`, `onMouseDown`, `onMouseUp`, `onMouseWheel`, `onKeyDown`, `onKeyUp`, `onTextInput`), so a game polling input every frame sees a down and an up as separate frames. From 0.4.0 they are sent at the start of a frame, from a Lime timer, which is where real input arrives: outside any Lime event dispatch. Sent from inside `onUpdate`, as before, an app that added a run-once `onUpdate` listener while handling the input lost it: Lime's `Event` removes the wrong listener when one is added ahead of the one running. Keys are names (`a`, `enter`, `f5`, `left`...) with `modifiers: ["ctrl", "shift", "alt", "meta"]`. Mouse `button` is `left`, `middle` or `right`. Wheel `dx`/`dy` are steps; a positive `dy` scrolls down (the app sees Lime's usual sign, which is the opposite); `x`/`y` on a wheel event move the pointer first.
 
 `wait_idle` answers when no input is queued, the app's `busy` hook (if any) is false, and both have held for `quietFrames` update ticks in a row. It counts updates, not renders, because OpenFL skips rendering unchanged frames.
 
@@ -104,18 +107,19 @@ LimeAgent.label = object -> ...;                       // a short name for a dis
 LimeAgent.setStateHooks(snapshot, restore);            // phase 2; stored, unused in phase 1
 ```
 
-Adapters the app adds come first. Built-in tree adapters, picked automatically by what is compiled in (most specific first): **Graphaxe** (every visible object, controls and game objects alike), **Feathers UI** (`feathers.controls.*`), **OpenFL** display list (any `DisplayObject`, `TextField` text). Password fields are always reported as `[masked]`. A plain Lime app without a framework has no tree unless it adds an adapter.
+Adapters the app adds come first. An adapter's `window` is the window the current call is about, and `handles(window)` says whether it can describe that window; by default only the main window, so an adapter written before 0.4.0 is never asked about a dialog. The OpenFL and Feathers adapters describe any window with an OpenFL stage. `LimeAgent.capture` is called with the window to capture. Built-in tree adapters, picked automatically by what is compiled in (most specific first): **Graphaxe** (every visible object, controls and game objects alike), **Feathers UI** (`feathers.controls.*`), **OpenFL** display list (any `DisplayObject`, `TextField` text). Password fields are always reported as `[masked]`. A plain Lime app without a framework has no tree unless it adds an adapter.
 
 The library has no file access beyond its own registry and crash records, runs no commands, and serves no files.
 
 ## 5. MCP tools
 
-`lime-agent mcp` is a stdio MCP server (JSON-RPC 2.0, one message per line). It talks only to loopback ports listed in the registry. Each tool takes an optional `app` (pid or part of the name); with exactly one app running it is used by default.
+`lime-agent mcp` is a stdio MCP server (JSON-RPC 2.0, one message per line). It talks only to loopback ports listed in the registry. Each tool takes an optional `app` (pid or part of the name); with exactly one app running it is used by default. `screenshot`, `ui_tree`, `click`, `drag`, `type`, `key`, `scroll` and `wait_idle` take an optional `window` (an id from `list_windows`, or part of its title); without it they act on the main window. Given to an app whose lime-agent is older than 0.4.0, `window` is refused rather than sent to its main window.
 
 | Tool | Does |
 | --- | --- |
-| `list_apps` | Running apps (pid, name, title, size, capabilities, input on or off) and recent crashes |
-| `screenshot` | The app's window as an image |
+| `list_apps` | Running apps (pid, name, title, size, capabilities, input on or off, how many windows) and recent crashes |
+| `list_windows` | The app's open windows: id, title, size, position, main, focus |
+| `screenshot` | One of the app's windows as an image |
 | `ui_tree` | The UI as an indented outline, one control per line with its bounds |
 | `click` | Move, press, release at `x, y`; `button`, `double` |
 | `drag` | Move to and press at `fromX, fromY`, `steps` moves (default 10) to `toX, toY`, release there; `button`, `holdMs` |
@@ -145,4 +149,4 @@ Phase 2 generalizes Phasor's `ClientHost`: a native host that loads the app as a
 
 ## 8. Status
 
-Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime), `samples/feathers` (OpenFL and Feathers UI) and `samples/graphaxe` (a Graphaxe scene of cards to drag) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.
+Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime), `samples/feathers` (OpenFL and Feathers UI, with a dialog in a window of its own) and `samples/graphaxe` (a Graphaxe scene of cards to drag) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.

@@ -12,20 +12,26 @@ typedef LiveApp = {client:AppClient, info:Dynamic};
 /** The MCP tools. Each maps to one or two endpoint calls and answers in short plain text. */
 class Tools {
 	static var APP = {type: "string", description: "The app's pid or part of its name. Optional when exactly one app is running."};
+	static var WINDOW = {type: "string", description: "A window id from list_windows, or part of its title. Optional: the app's main window when left out."};
 
 	public static function definitions():Array<Dynamic> {
 		return [
 			tool("list_apps", "List running Lime apps that have lime-agent enabled, with their window size and whether input is allowed, plus recent crashes.", {}, true),
-			tool("screenshot", "Capture the app's window as a PNG. Coordinates for click, drag and scroll are pixels in this image.", {app: APP}, true),
+			tool("list_windows", "List the app's open windows: id, title, size, position, which is the main one and which has focus. "
+				+ "Dialogs an app opens as windows of their own show here; pass a window's id to the other tools to act on it.", {app: APP}, true),
+			tool("screenshot", "Capture one of the app's windows as a PNG (the main window unless window is given). Coordinates for click, drag and scroll are pixels in this image.",
+				{app: APP, window: WINDOW}, true),
 			tool("ui_tree", "The app's UI as an outline, one object per line: its kind, #name, (label), \"text\" and bounds [x,y width x height] in screenshot pixels, "
 				+ "then whether a click there reaches it (no-pointer, covered, or a point to click at when its centre is covered). Later siblings draw on top.",
 				{
 					app: APP,
+					window: WINDOW,
 					maxNodes: {type: "integer", description: "At most this many objects (default 400)."},
 					maxDepth: {type: "integer", description: "At most this many levels deep (default 30)."}
 				}, true),
-			tool("click", "Click at a point in screenshot pixels, through the app's own mouse events.", {
+			tool("click", "Click at a point in screenshot pixels, through the window's own mouse events.", {
 				app: APP,
+				window: WINDOW,
 				x: {type: "number"},
 				y: {type: "number"},
 				button: {type: "string", "enum": ["left", "right", "middle"]},
@@ -34,6 +40,7 @@ class Tools {
 			tool("drag", "Press at one point, move to another and release there, through the app's own mouse events: drag and drop, sliders, selections. "
 				+ "Coordinates are screenshot pixels. Moves go one per frame, so the app sees the motion.", {
 				app: APP,
+				window: WINDOW,
 				fromX: {type: "number"},
 				fromY: {type: "number"},
 				toX: {type: "number"},
@@ -42,15 +49,17 @@ class Tools {
 				steps: {type: "integer", description: "Moves from the start to the end (default 10, at most 100)."},
 				holdMs: {type: "integer", description: "Hold the button at the start this long before moving, for apps that wait for a long press (default 0, at most 10000)."}
 			}, false, ["fromX", "fromY", "toX", "toY"]),
-			tool("type", "Type text into the focused control, as committed text input.", {app: APP, text: {type: "string"}}, false, ["text"]),
+			tool("type", "Type text into the focused control of a window, as committed text input.", {app: APP, window: WINDOW, text: {type: "string"}}, false, ["text"]),
 			tool("key", "Press a key, with optional modifiers. Keys: letters, digits, punctuation, enter, tab, escape, backspace, delete, space, arrows (left, right, up, down), home, end, pageup, pagedown, insert, f1-f12.", {
 				app: APP,
+				window: WINDOW,
 				key: {type: "string"},
 				modifiers: {type: "array", items: {type: "string", "enum": ["ctrl", "shift", "alt", "meta"]}},
 				action: {type: "string", "enum": ["press", "down", "up"], description: "press (default) sends down then up."}
 			}, false, ["key"]),
 			tool("scroll", "Scroll with the mouse wheel. Positive dy scrolls down, positive dx scrolls right; units are wheel steps.", {
 				app: APP,
+				window: WINDOW,
 				dx: {type: "number"},
 				dy: {type: "number"},
 				x: {type: "number", description: "Optional point to scroll at, in screenshot pixels."},
@@ -68,6 +77,7 @@ class Tools {
 			}, true),
 			tool("wait_idle", "Wait until the app has handled queued input and is not busy, for a few frames in a row. Use after input, before a screenshot.", {
 				app: APP,
+				window: WINDOW,
 				timeoutMs: {type: "integer", description: "Default 5000, at most 30000."},
 				quietFrames: {type: "integer", description: "Default 3."}
 			}, true)
@@ -84,6 +94,7 @@ class Tools {
 		try {
 			return switch name {
 				case "list_apps": listApps();
+				case "list_windows": listWindows(args);
 				case "screenshot": screenshot(args);
 				case "ui_tree": uiTree(args);
 				case "click":
@@ -218,6 +229,7 @@ class Tools {
 			if (info.sensitive) line += ", sensitive view open";
 			var frameworks:Array<String> = info.frameworks;
 			line += ', Lime ${info.lime}' + (frameworks.length > 0 ? ", " + frameworks.join(", ") : "");
+			if (info.windows != null && info.windows > 1) line += ', ${info.windows} windows';
 			if (info.lastError > 0) line += ', ${info.lastError} error(s) so far';
 			var commands = (info.capabilities : Array<String>).filter(c -> StringTools.startsWith(c, "command:"));
 			if (commands.length > 0) line += ", app commands: " + commands.map(c -> c.substr(8)).join(", ");
@@ -232,9 +244,44 @@ class Tools {
 		return {text: lines.join("\n")};
 	}
 
-	static function screenshot(args:Dynamic):ToolResult {
+	/** The app and the arguments that name its window, refused for an app too old to know windows rather than sent to its main window. */
+	static function target(args:Dynamic):{app:LiveApp, request:Dynamic} {
 		var app = resolve(args.app);
-		var body = app.client.raw("screenshot", null, 10);
+		var request:Dynamic = {};
+		if (args.window != null) {
+			if ((app.info.capabilities : Array<String>).indexOf("windows") < 0)
+				throw 'App ${describe(app.client.entry)} runs a lime-agent older than 0.4.0, which only knows its main window. Leave window out, or rebuild the app with lime-agent 0.4.0 or later.';
+			request.window = windowArgument(args.window);
+		}
+		return {app: app, request: request};
+	}
+
+	/** Ids are numbers on the endpoint; a client may send one as a string. */
+	static function windowArgument(value:Dynamic):Dynamic {
+		if (Std.isOfType(value, Int)) return value;
+		var text = StringTools.trim(Std.string(value));
+		return ~/^[0-9]+$/.match(text) ? Std.parseInt(text) : text;
+	}
+
+	static function listWindows(args:Dynamic):ToolResult {
+		var app = resolve(args.app);
+		if ((app.info.capabilities : Array<String>).indexOf("windows") < 0)
+			return {text: 'App ${describe(app.client.entry)} runs a lime-agent older than 0.4.0, which only knows its main window: ${app.info.window.viewWidth}x${app.info.window.viewHeight} pixels.'};
+		var windows:Array<Dynamic> = app.client.call("windows").windows;
+		var lines = ['Windows of ${describe(app.client.entry)}:'];
+		for (window in windows) {
+			var line = '  ${window.id} "${window.title}"${window.main ? " (main)" : ""}: ${window.viewWidth}x${window.viewHeight} pixels at ${window.x},${window.y}';
+			if (window.focused == true) line += ", focused";
+			if (window.minimized == true) line += ", minimized";
+			if (window.hidden == true) line += ", hidden";
+			lines.push(line);
+		}
+		return {text: lines.join("\n")};
+	}
+
+	static function screenshot(args:Dynamic):ToolResult {
+		var target = target(args), app = target.app;
+		var body = app.client.raw("screenshot", target.request, 10);
 		// The PNG is the bulk of the answer; take it out without parsing megabytes of JSON.
 		var key = '"pngBase64":"';
 		var start = body.indexOf(key);
@@ -244,16 +291,18 @@ class Tools {
 		var rest = body.substr(0, start) + body.substr(end);
 		var width = ~/"width":([0-9]+)/, height = ~/"height":([0-9]+)/;
 		var size = width.match(rest) && height.match(rest) ? '${width.matched(1)}x${height.matched(1)} pixels' : "Screenshot";
-		return {image: body.substring(start, end), text: '$size from ${describe(app.client.entry)}. Click and scroll coordinates use this grid.'};
+		var window = ~/"window":([0-9]+)/;
+		var from = describe(app.client.entry) + (window.match(rest) ? ', window ${window.matched(1)}' : "");
+		return {image: body.substring(start, end), text: '$size from $from. Click and scroll coordinates use this grid.'};
 	}
 
 	static function uiTree(args:Dynamic):ToolResult {
-		var app = resolve(args.app);
-		var request:Dynamic = {};
+		var target = target(args), app = target.app, request = target.request;
 		if (args.maxNodes != null) request.maxNodes = args.maxNodes;
 		if (args.maxDepth != null) request.maxDepth = args.maxDepth;
 		var tree = app.client.call("tree", request);
-		var lines = ['UI of ${describe(app.client.entry)} from the ${tree.adapter} adapter, ${tree.width}x${tree.height} pixels (same grid as screenshot):'];
+		var of = describe(app.client.entry) + (tree.window != null && args.window != null ? ', window ${tree.window}' : "");
+		var lines = ['UI of $of from the ${tree.adapter} adapter, ${tree.width}x${tree.height} pixels (same grid as screenshot):'];
 		function walk(nodes:Array<Dynamic>, depth:Int) {
 			for (node in nodes) {
 				var line = StringTools.lpad("", " ", depth * 2) + node.kind;
@@ -292,17 +341,21 @@ class Tools {
 		var done = 'Dragged $button from $fromX,$fromY to $toX,$toY in $steps moves.';
 		if (hold == 0) return input(args, press.concat(moves), done);
 		// Held across two batches: the app sees the press, then nothing for holdMs, then the moves.
-		var app = resolve(args.app);
-		app.client.call("input", {events: press}, 15);
+		var target = target(args), app = target.app, request = target.request;
+		request.events = press;
+		app.client.call("input", request, 15);
 		Sys.sleep(hold / 1000);
-		app.client.call("input", {events: moves}, 15);
+		request.events = moves;
+		app.client.call("input", request, 15);
 		return {text: done};
 	}
 
 	static function input(args:Dynamic, events:Array<Dynamic>, done:String):ToolResult {
-		var app = resolve(args.app);
-		app.client.call("input", {events: events}, 15);
-		return {text: done};
+		var target = target(args), request = target.request;
+		request.events = events;
+		var result = target.app.client.call("input", request, 15);
+		var text = args.window == null ? done : done.substr(0, done.length - 1) + ' in window ${windowArgument(args.window)}.';
+		return {text: result.windowClosed == true ? text + " The window closed afterwards." : text};
 	}
 
 	static function logs(args:Dynamic):ToolResult {
@@ -340,13 +393,13 @@ class Tools {
 	}
 
 	static function waitIdle(args:Dynamic):ToolResult {
-		var app = resolve(args.app);
-		var request:Dynamic = {};
+		var target = target(args), app = target.app, request = target.request;
 		if (args.timeoutMs != null) request.timeoutMs = args.timeoutMs;
 		if (args.quietFrames != null) request.quietFrames = args.quietFrames;
 		var timeout:Int = args.timeoutMs == null ? 5000 : args.timeoutMs;
 		var result = app.client.call("wait_idle", request, timeout / 1000 + 5);
-		return result.idle ? {text: 'Idle after ${result.waitedMs} ms.'} : {text: 'Not idle after ${result.waitedMs} ms (${result.reason}).', isError: true};
+		var closed = result.windowClosed == true ? ' Window ${result.window} has closed.' : "";
+		return result.idle ? {text: 'Idle after ${result.waitedMs} ms.$closed'} : {text: 'Not idle after ${result.waitedMs} ms (${result.reason}).$closed', isError: true};
 	}
 
 	static function explain(error:AppError):String {

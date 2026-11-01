@@ -39,6 +39,7 @@ class Agent {
 	static inline var PREFIX = "/lime-agent/v1/";
 	static var LEVELS = ["verbose", "debug", "trace", "info", "warn", "error"];
 	static var EVENTS = ["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"];
+	static inline var CLOSED = "window_closed";
 
 	public static var logs(default, null) = new Journal<LogEntry>(1000);
 	public static var errors(default, null) = new Journal<ErrorEntry>(100);
@@ -54,9 +55,20 @@ class Agent {
 	static var frame = 0;
 	static var registryPath:Null<String>;
 	static var adapters:Array<Adapter> = [];
-	static var captures:Array<{request:Request, deadline:Float}> = [];
-	static var inputs:Array<{request:Request, events:Array<Dynamic>, next:Int, settle:Int}> = [];
-	static var waiters:Array<{request:Request, deadline:Float, quiet:Int, idleFrom:Int, started:Float}> = [];
+	static var captures:Array<{request:Request, deadline:Float, window:Window}> = [];
+	static var inputs:Array<{request:Request, events:Array<Dynamic>, next:Int, settle:Int, window:Window}> = [];
+	/**
+		Sends queued input at the start of each frame. Lime runs timers before it dispatches `onUpdate`, which is where a
+		real mouse or key event arrives too: outside any Lime event dispatch. Sent from inside `onUpdate`, input reached
+		apps in the middle of that dispatch, where a run-once `onUpdate` listener the app added while handling it was
+		dropped without being called.
+	**/
+	static var inputTimer:Null<haxe.Timer>;
+	static var waiters:Array<{request:Request, deadline:Float, quiet:Int, idleFrom:Int, started:Float, window:Null<Window>, closed:Null<Dynamic>}> = [];
+	/** Every window the app has opened, by id, with its last known title, so a closed one is named as closed. */
+	static var seen = new Map<Int, String>();
+	/** The window that last had keyboard focus, from Lime's focus events; null when none has or it is not known. */
+	static var focused:Null<Int> = null;
 	static var lastErrorValue:Dynamic;
 	static var lastError:Null<ErrorEntry>;
 
@@ -72,6 +84,16 @@ class Agent {
 		};
 		application.onUpdate.add(update, false, -100000);
 		application.onExit.add(_ -> stop(), false, -100000);
+		application.onCreateWindow.add(hook);
+	}
+
+	/** Every window, the main one and any the app opens later: capture at the end of its render, and follow its focus. */
+	static function hook(target:Window):Void {
+		if (target == null || seen.exists(target.id)) return;
+		seen.set(target.id, target.title);
+		target.onRender.add(_ -> render(target), false, -1000000);
+		target.onFocusIn.add(() -> focused = target.id);
+		target.onFocusOut.add(() -> if (focused == target.id) focused = null);
 	}
 
 	public static function serving():Bool {
@@ -96,7 +118,10 @@ class Agent {
 		server = new Endpoint(envPort("LIME_AGENT_PORT"), envPort("LIME_AGENT_WS_PORT"), token, PREFIX, handle);
 		adapters = LimeAgent.adapters.concat(builtInAdapters());
 		for (adapter in adapters) try adapter.install() catch (error:Dynamic) log("warn", 'lime-agent: ${adapter.name} hooks failed: $error');
-		window.onRender.add(render, false, -1000000);
+		for (open in openWindows()) hook(open);
+		inputTimer = new haxe.Timer(0);
+		// Not caught: an exception the app throws while handling input is the app's own uncaught error.
+		inputTimer.run = () -> if (server != null) pumpInput();
 		var pid = Native.pid();
 		id = pid > 0 ? Std.string(pid) : randomHex(8);
 		registryPath = try Registry.publish(id, {
@@ -143,6 +168,8 @@ class Agent {
 		Registry.remove(registryPath);
 		Registry.release();
 		registryPath = null;
+		if (inputTimer != null) inputTimer.stop();
+		inputTimer = null;
 		if (server != null) try server.close() catch (_:Dynamic) {}
 		server = null;
 		failed = true;
@@ -161,8 +188,6 @@ class Agent {
 		}
 		frame++;
 		server.pump();
-		// Not caught: an exception the app throws while handling input is the app's own uncaught error.
-		pumpInput();
 		pumpWaiters();
 		pumpCaptures();
 	}
@@ -184,21 +209,26 @@ class Agent {
 		switch op {
 			case "info":
 				ok(request, info());
+			case "windows":
+				ok(request, {windows: [for (open in openWindows()) describeWindow(open)]});
 			case "screenshot":
-				requireView();
-				var image = immediateCapture();
-				if (image != null) ok(request, encode(image));
+				var target = targetWindow(args.window);
+				requireView(target);
+				var image = immediateCapture(target);
+				if (image != null) ok(request, encode(image, target));
 				else {
-					captures.push({request: request, deadline: Sys.time() + 3});
-					requestRender();
+					captures.push({request: request, deadline: Sys.time() + 3, window: target});
+					requestRender(target);
 				}
 			case "tree":
-				requireView();
-				ok(request, tree(integer(args.maxNodes, 400, 1, 5000), args.includeHidden == true, integer(args.maxDepth, 30, 1, 200)));
+				var target = targetWindow(args.window);
+				requireView(target);
+				ok(request, tree(target, integer(args.maxNodes, 400, 1, 5000), args.includeHidden == true, integer(args.maxDepth, 30, 1, 200)));
 			case "input":
 				requireInput();
-				requireView();
-				inputs.push({request: request, events: parseEvents(args.events), next: 0, settle: -1});
+				var target = targetWindow(args.window);
+				requireView(target);
+				inputs.push({request: request, events: parseEvents(args.events, target), next: 0, settle: -1, window: target});
 			case "logs":
 				var minimum = args.minLevel == null ? 0 : LEVELS.indexOf(args.minLevel);
 				if (minimum < 0) throw 'minLevel must be one of ${LEVELS.join(", ")}.';
@@ -207,10 +237,18 @@ class Agent {
 				ok(request, errors.since(integer(args.since, 0, 0, null), integer(args.limit, 20, 1, 100)));
 			case "wait_idle":
 				var timeout = integer(args.timeoutMs, 5000, 0, 30000);
-				waiters.push({request: request, deadline: Sys.time() + timeout / 1000, quiet: integer(args.quietFrames, 3, 1, 600), idleFrom: -1, started: Sys.time()});
+				// A window that closed is no reason to refuse: closing is often what the input before was for.
+				var closed:Null<Dynamic> = null;
+				var target = args.window == null ? null : try targetWindow(args.window) catch (error:AgentError) {
+					if (error.code != CLOSED) throw error;
+					closed = args.window;
+					null;
+				};
+				waiters.push({request: request, deadline: Sys.time() + timeout / 1000, quiet: integer(args.quietFrames, 3, 1, 600), idleFrom: -1, started: Sys.time(),
+					window: target, closed: closed});
 			case "command":
 				requireInput();
-				requireView();
+				requireView(app.window);
 				var run = LimeAgent.commands.get(Std.string(args.name));
 				if (run == null) throw new AgentError(404, "unknown_op", 'This app has no command "${args.name}".');
 				ok(request, {result: run(args.args)});
@@ -221,14 +259,15 @@ class Agent {
 
 	static function info():Dynamic {
 		var sensitive = isSensitive();
-		var view = viewSize();
+		var view = viewSize(window);
 		var result:Dynamic = {
 			protocol: {version: PROTOCOL, min: PROTOCOL},
 			app: {name: appName(), version: app.meta.get("version"), pid: Native.pid(), title: window.title},
 			lime: limeVersion(),
 			frameworks: frameworks(),
 			capabilities: capabilities(),
-			window: {width: window.width, height: window.height, scale: window.scale, viewWidth: view.width, viewHeight: view.height},
+			window: {id: window.id, width: window.width, height: window.height, scale: window.scale, viewWidth: view.width, viewHeight: view.height},
+			windows: openWindows().length,
 			frame: frame,
 			sensitive: sensitive,
 			busy: isBusy(),
@@ -245,7 +284,7 @@ class Agent {
 	}
 
 	static function capabilities():Array<String> {
-		var list = ["info", "screenshot", "logs", "errors", "wait_idle"];
+		var list = ["info", "windows", "screenshot", "logs", "errors", "wait_idle"];
 		if (adapters.length > 0) list.push("tree");
 		if (input) {
 			list.push("input");
@@ -254,8 +293,8 @@ class Agent {
 		return list;
 	}
 
-	static function requireView():Void {
-		if (window == null || app.window == null) throw new AgentError(503, "unavailable", "The app has no window.");
+	static function requireView(target:Null<Window>):Void {
+		if (target == null || app.window == null) throw new AgentError(503, "unavailable", "The app has no window.");
 		if (isSensitive()) throw new AgentError(423, "sensitive", "The app is showing something sensitive; inspection and input are blocked.");
 	}
 
@@ -271,45 +310,106 @@ class Agent {
 		return try LimeAgent.busy() catch (_:Dynamic) false;
 	}
 
-	// View and screenshots
+	// Windows
 
-	static function activeAdapters():Array<Adapter> {
-		return [for (adapter in adapters) if (try adapter.active() catch (_:Dynamic) false) adapter];
+	static function openWindows():Array<Window> {
+		return [for (open in app.windows) if (open != null) open];
 	}
 
-	/** The coordinate space of screenshots, trees and input. */
-	static function viewSize():{width:Int, height:Int} {
-		for (adapter in activeAdapters()) {
+	static function isOpen(target:Window):Bool {
+		return app.windows.indexOf(target) >= 0;
+	}
+
+	static function describeWindow(target:Window):Dynamic {
+		seen.set(target.id, target.title);
+		var view = viewSize(target);
+		var result:Dynamic = {id: target.id, title: target.title, main: target == app.window, x: target.x, y: target.y, width: target.width,
+			height: target.height, scale: target.scale, viewWidth: view.width, viewHeight: view.height};
+		if (focused != null) result.focused = focused == target.id;
+		if (target.hidden) result.hidden = true;
+		if (target.minimized) result.minimized = true;
+		return result;
+	}
+
+	/** The window a request names, by id or title; the main window when it names none. */
+	static function targetWindow(selector:Dynamic):Window {
+		if (app.window == null) throw new AgentError(503, "unavailable", "The app has no window.");
+		if (selector == null) return app.window;
+		var open = openWindows();
+		if (Std.isOfType(selector, Int)) {
+			var id:Int = selector;
+			for (candidate in open) if (candidate.id == id) return candidate;
+			if (seen.exists(id)) throw closed('Window $id ("${seen.get(id)}") has closed.');
+			throw missing('No window $id.');
+		}
+		if (!Std.isOfType(selector, String)) throw "window must be a window id or a title.";
+		var wanted:String = selector, lower = (selector : String).toLowerCase();
+		var matches = open.filter(candidate -> candidate.title == wanted);
+		if (matches.length == 0) matches = open.filter(candidate -> candidate.title != null && candidate.title.toLowerCase().indexOf(lower) >= 0);
+		if (matches.length == 1) return matches[0];
+		if (matches.length > 1) throw 'Several windows match "$wanted": ${[for (match in matches) '${match.id} "${match.title}"'].join(", ")}. Pass its id.';
+		for (id => title in seen) if (title == wanted) throw closed('Window $id ("$title") has closed.');
+		throw missing('No window titled "$wanted".');
+	}
+
+	static function closed(message:String):AgentError {
+		return new AgentError(410, CLOSED, message + " Open windows: " + listing() + ".");
+	}
+
+	static function missing(message:String):AgentError {
+		return new AgentError(404, "window_not_found", message + " Open windows: " + listing() + ".");
+	}
+
+	static function listing():String {
+		return [for (open in openWindows()) '${open.id} "${open.title}"${open == app.window ? " (main)" : ""}'].join(", ");
+	}
+
+	// View and screenshots
+
+	/** The adapters that can describe `target`, each told which window it is now about. */
+	static function activeAdapters(target:Window):Array<Adapter> {
+		var result = [];
+		for (adapter in adapters) {
+			adapter.window = target;
+			if (try adapter.handles(target) && adapter.active() catch (_:Dynamic) false) result.push(adapter);
+		}
+		return result;
+	}
+
+	/** The coordinate space of screenshots, trees and input in `target`. */
+	static function viewSize(target:Window):{width:Int, height:Int} {
+		for (adapter in activeAdapters(target)) {
 			var size = adapter.viewSize();
 			if (size != null && size.width > 0 && size.height > 0) return size;
 		}
-		return {width: Math.round(window.width * window.scale), height: Math.round(window.height * window.scale)};
+		return {width: Math.round(target.width * target.scale), height: Math.round(target.height * target.scale)};
 	}
 
-	static function immediateCapture():Null<Image> {
-		if (LimeAgent.capture != null) return LimeAgent.capture(window);
-		for (adapter in activeAdapters()) {
+	static function immediateCapture(target:Window):Null<Image> {
+		if (LimeAgent.capture != null) return LimeAgent.capture(target);
+		for (adapter in activeAdapters(target)) {
 			var image = adapter.capture();
 			if (image != null) return image;
 		}
 		return null;
 	}
 
-	static function requestRender():Void {
-		for (adapter in activeAdapters()) try adapter.requestRender() catch (_:Dynamic) {}
+	static function requestRender(target:Window):Void {
+		for (adapter in activeAdapters(target)) try adapter.requestRender() catch (_:Dynamic) {}
 	}
 
-	/** Lowest priority on `window.onRender`: the frame is drawn and not yet presented. */
-	static function render(_:RenderContext):Void {
+	/** Lowest priority on each window's `onRender`: the frame is drawn and not yet presented. */
+	static function render(target:Window):Void {
 		if (captures.length == 0) return;
-		var pending = captures;
-		captures = [];
+		var pending = captures.filter(item -> item.window == target);
+		if (pending.length == 0) return;
+		captures = captures.filter(item -> item.window != target);
 		var result:Dynamic = null, failure:AgentError = null;
 		try {
-			requireView();
-			var image = readFramebuffer();
+			requireView(target);
+			var image = readFramebuffer(target);
 			if (image == null) throw new AgentError(503, "unavailable", "This window's renderer cannot be read back; set LimeAgent.capture.");
-			result = encode(image);
+			result = encode(image, target);
 		} catch (error:AgentError) {
 			failure = error;
 		} catch (error:Dynamic) {
@@ -318,18 +418,18 @@ class Agent {
 		for (item in pending) failure != null ? fail(item.request, failure) : ok(item.request, result);
 	}
 
-	static function readFramebuffer():Null<Image> {
+	static function readFramebuffer(target:Window):Null<Image> {
 		var image:Image;
-		switch window.context.type {
+		switch target.context.type {
 			case OPENGL, OPENGLES, WEBGL:
 				// The app may have left an offscreen framebuffer bound; read the window's own.
-				var gl = window.context.webgl;
+				var gl = target.context.webgl;
 				var bound = gl.getParameter(gl.FRAMEBUFFER_BINDING);
 				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-				image = window.readPixels();
+				image = target.readPixels();
 				gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
 			default:
-				image = window.readPixels();
+				image = target.readPixels();
 		}
 		if (image == null) return null;
 		// Framebuffer alpha is whatever the last clear left; the window itself is opaque.
@@ -344,41 +444,46 @@ class Agent {
 
 	static function pumpCaptures():Void {
 		if (captures.length == 0) return;
-		requestRender();
 		var now = Sys.time();
-		for (item in captures.copy()) if (now > item.deadline) {
-			captures.remove(item);
-			fail(item.request, new AgentError(503, "unavailable", "The app did not render a frame within 3 seconds."));
+		for (item in captures.copy()) {
+			if (!isOpen(item.window)) {
+				captures.remove(item);
+				fail(item.request, closed('Window ${item.window.id} ("${seen.get(item.window.id)}") closed before its screenshot.'));
+			} else if (now > item.deadline) {
+				captures.remove(item);
+				fail(item.request, new AgentError(503, "unavailable", "The app did not render a frame within 3 seconds."));
+			} else requestRender(item.window);
 		}
 	}
 
-	static function encode(image:Image):Dynamic {
-		var view = viewSize();
+	static function encode(image:Image, target:Window):Dynamic {
+		var view = viewSize(target);
 		if (image.width != view.width || image.height != view.height) image.resize(view.width, view.height);
 		var png = image.encode(ImageFileFormat.PNG);
 		if (png == null) throw new AgentError(500, "internal", "PNG encoding failed.");
-		return {pngBase64: Base64.encode(png), width: image.width, height: image.height};
+		return {pngBase64: Base64.encode(png), width: image.width, height: image.height, window: target.id};
 	}
 
-	static function tree(maxNodes:Int, includeHidden:Bool, maxDepth:Int):Dynamic {
+	static function tree(target:Window, maxNodes:Int, includeHidden:Bool, maxDepth:Int):Dynamic {
 		var options = new TreeOptions(maxNodes, includeHidden, maxDepth);
-		for (adapter in activeAdapters()) {
+		for (adapter in activeAdapters(target)) {
 			var nodes = adapter.tree(options);
 			if (nodes != null) {
-				var view = viewSize();
-				return {adapter: adapter.name, width: view.width, height: view.height, truncated: options.truncated, nodes: nodes};
+				var view = viewSize(target);
+				return {adapter: adapter.name, window: target.id, width: view.width, height: view.height, truncated: options.truncated, nodes: nodes};
 			}
 		}
+		if (target != app.window) throw new AgentError(501, "unsupported", 'No UI tree adapter describes window ${target.id} ("${target.title}").');
 		throw new AgentError(501, "unsupported", "No UI tree adapter is active. Plain Lime apps can add one with LimeAgent.addAdapter.");
 	}
 
 	// Input
 
-	static function parseEvents(list:Dynamic):Array<Dynamic> {
+	static function parseEvents(list:Dynamic, target:Window):Array<Dynamic> {
 		if (!Std.isOfType(list, Array)) throw "events must be an array.";
 		var events:Array<Dynamic> = list;
 		if (events.length == 0 || events.length > 200) throw "Send between 1 and 200 events.";
-		var view = viewSize();
+		var view = viewSize(target);
 		var result:Array<Dynamic> = [];
 		for (event in events) {
 			var type = Std.string(event.type);
@@ -395,7 +500,7 @@ class Agent {
 					};
 					result.push({type: type, x: x, y: y, button: button});
 				case "wheel":
-					if (event.x != null || event.y != null) result.push(parseEvents([{type: "mouse_move", x: event.x, y: event.y}])[0]);
+					if (event.x != null || event.y != null) result.push(parseEvents([{type: "mouse_move", x: event.x, y: event.y}], target)[0]);
 					var dx = event.dx == null ? 0.0 : number(event.dx), dy = event.dy == null ? 0.0 : number(event.dy);
 					if (Math.abs(dx) > 100 || Math.abs(dy) > 100) throw "Wheel steps must be at most 100.";
 					result.push({type: type, dx: dx, dy: dy});
@@ -417,6 +522,13 @@ class Agent {
 			inputs.shift();
 			return;
 		}
+		if (!isOpen(batch.window)) {
+			inputs.shift();
+			// Every event went out and the window closed: often what the input was for, like OK in a dialog.
+			if (batch.next >= batch.events.length) ok(batch.request, {frame: frame, window: batch.window.id, windowClosed: true});
+			else fail(batch.request, closed('Window ${batch.window.id} ("${seen.get(batch.window.id)}") closed; ${batch.next} of ${batch.events.length} events were sent.'));
+			return;
+		}
 		if (batch.next < batch.events.length) {
 			if (isSensitive()) {
 				inputs.shift();
@@ -425,17 +537,19 @@ class Agent {
 			}
 			var event = batch.events[batch.next++];
 			if (batch.next == batch.events.length) batch.settle = frame + 2;
-			send(event);
+			send(event, batch.window);
 			return;
 		}
 		if (frame >= batch.settle) {
 			inputs.shift();
-			ok(batch.request, {frame: frame});
+			ok(batch.request, {frame: frame, window: batch.window.id});
 		}
 	}
 
-	static function send(event:Dynamic):Void {
-		var view = viewSize();
+	/** Through `target`'s own signals, as Lime delivers that window's real mouse and keyboard. */
+	static function send(event:Dynamic, target:Window):Void {
+		var window = target;
+		var view = viewSize(target);
 		var sx = window.width / view.width, sy = window.height / view.height;
 		switch (event.type : String) {
 			case "mouse_move": window.onMouseMove.dispatch(event.x * sx, event.y * sy);
@@ -461,6 +575,9 @@ class Agent {
 			waiters.remove(waiter);
 			var result:Dynamic = {idle: settled, frame: frame, waitedMs: Math.round((now - waiter.started) * 1000)};
 			if (!settled) result.reason = inputs.length > 0 ? "input queued" : "app busy";
+			if (waiter.window != null) result.window = waiter.window.id;
+			if (waiter.closed != null) result.window = waiter.closed;
+			if (waiter.closed != null || (waiter.window != null && !isOpen(waiter.window))) result.windowClosed = true;
 			ok(waiter.request, result);
 		}
 	}

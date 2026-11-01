@@ -17,7 +17,7 @@ class LimeAgent {
 	/** While true, `wait_idle` keeps waiting: loading, animating, waiting on the network. */
 	public static var busy:Void->Bool = () -> false;
 
-	/** Replaces reading the window framebuffer, for renderers `readPixels` cannot see. */
+	/** Replaces reading the window framebuffer, for renderers `readPixels` cannot see. Called with the window to capture, which may be any of the app's windows. */
 	public static var capture:Null<Window->Image> = null;
 
 	/**
