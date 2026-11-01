@@ -20,6 +20,9 @@ class RunTests {
 	static var feathersExe:String;
 	static var graphaxeExe:String;
 	static var registry:String;
+	static var windows = Sys.systemName() == "Windows";
+	/** The entry of an app the endpoint tests killed, for the MCP tests to see pruned. */
+	static var killed:String;
 	static var apps:Array<Process> = [];
 	static var failures = 0;
 
@@ -108,8 +111,12 @@ class RunTests {
 		check((logs.entries : Array<Dynamic>).filter(e -> StringTools.startsWith(e.message, "lime-agent listening")).length == 1, "startup log");
 		check((call(entry, "errors").entries : Array<Dynamic>).length == 0, "no errors yet");
 		ok("logs and errors start with the startup line and nothing else");
+		var lock = Path.withoutExtension(entry.path) + ".lock";
+		check(FileSystem.exists(lock), "a running app holds a lock beside its entry");
+		if (windows) check(!deletable(lock), "Windows refuses to delete the lock of a running app");
 		close(app);
-		check(FileSystem.exists(entry.path), "a killed app leaves its entry for the MCP server to prune");
+		check(FileSystem.exists(entry.path) && FileSystem.exists(lock), "a killed app leaves its entry and lock for the MCP server to prune");
+		killed = entry.path;
 
 		app = launch(true);
 		entry = app.entry;
@@ -173,7 +180,7 @@ class RunTests {
 		var record = Json.parse(File.getContent(crash));
 		check(record.message == "sample crash" && (record.stack : Array<String>)[0].indexOf("Main.onKeyDown") == 0, "crash record");
 		check(File.getContent(crash).indexOf(entry.token) < 0, "crash record holds no token");
-		check(!FileSystem.exists(entry.path), "a crashed app removes its registry entry");
+		check(!FileSystem.exists(entry.path) && !FileSystem.exists(Path.withoutExtension(entry.path) + ".lock"), "a crashed app removes its registry entry and lock");
 		ok("an uncaught exception writes a crash record with its stack and recent logs");
 		close(app);
 	}
@@ -250,9 +257,10 @@ class RunTests {
 
 	static function mcp():Void {
 		var first = launch(true);
-		// A dead app's entry: nothing listens on its port.
-		var stale = Path.join([registry, "999999.json"]);
-		File.saveContent(stale, Json.stringify({protocol: 1, pid: 999999, name: "Gone", port: freePort(), token: StringTools.lpad("", "x", 32)}));
+		// Dead apps from before 0.3.1, which keep no lock: nothing listens on their ports.
+		var stale = [for (i in 0...5) Path.join([registry, '99999$i.json'])];
+		for (i in 0...stale.length)
+			File.saveContent(stale[i], Json.stringify({protocol: 1, pid: 999990 + i, name: "Gone", port: freePort(), token: StringTools.lpad("", "x", 32)}));
 
 		var mcp = new Mcp(root);
 		var rpc = mcp.rpc, tool = mcp.tool, server = mcp.server;
@@ -268,10 +276,17 @@ class RunTests {
 		check(names.join(",") == expected.join(","), "tool list: " + names.join(","));
 		ok("MCP handshake, ping, unknown methods and the tool list");
 
+		var started = Sys.time();
 		var list = tool("list_apps");
+		var took = Sys.time() - started;
 		check(list.text.indexOf('pid ${first.entry.pid} "Lime Agent Sample"') >= 0 && list.text.indexOf("input on") >= 0, "list_apps: " + list.text);
-		check(!FileSystem.exists(stale), "list_apps prunes the entry of an app that is gone");
-		ok("list_apps finds the running app and prunes dead entries");
+		check(stale.filter(FileSystem.exists).length == 0, "list_apps prunes the entries of apps that are gone");
+		check(!FileSystem.exists(killed) && !FileSystem.exists(Path.withoutExtension(killed) + ".lock"), "list_apps prunes a killed app's entry and lock");
+		// Probed one after another, five refused connections took about ten seconds on Windows.
+		check(took < 4, 'list_apps with dead entries took ${Math.round(took * 1000)} ms');
+		var lock = Path.withoutExtension(first.entry.path) + ".lock";
+		check(FileSystem.exists(first.entry.path) && FileSystem.exists(lock), "a running app keeps its entry and lock");
+		ok("list_apps finds the running app and prunes dead entries, all at once");
 
 		var shot = tool("screenshot");
 		check(shot.image != null && png(shot.image).width >= 640 && shot.text.indexOf("pixels") >= 0, "screenshot tool");
@@ -528,6 +543,20 @@ class RunTests {
 	static function expectError(entry:Dynamic, op:String, args:Dynamic, status:Int, code:String):Void {
 		var response = request(entry, op, Json.stringify(args));
 		check(response.status == status && Json.parse(response.body).error.code == code, '$op: expected $status $code, got ${response.status} ${response.body}');
+	}
+
+	static function deletable(path:String):Bool {
+		var copy = path + ".copy";
+		File.copy(path, copy);
+		return try {
+			FileSystem.deleteFile(path);
+			File.copy(copy, path);
+			FileSystem.deleteFile(copy);
+			true;
+		} catch (_:Dynamic) {
+			FileSystem.deleteFile(copy);
+			false;
+		}
 	}
 
 	static function freePort():Int {

@@ -141,6 +141,7 @@ class Agent {
 
 	static function stop():Void {
 		Registry.remove(registryPath);
+		Registry.release();
 		registryPath = null;
 		if (server != null) try server.close() catch (_:Dynamic) {}
 		server = null;

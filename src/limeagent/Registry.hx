@@ -30,6 +30,7 @@ class Registry {
 		if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir);
 		if (!makePrivate(dir, 0x1C0)) return null; // 0700
 		var path = Path.join([dir, id + ".json"]);
+		try hold(lockPath(path)) catch (_:Dynamic) {}
 		var temporary = path + ".tmp";
 		File.saveContent(temporary, Json.stringify(entry));
 		if (!makePrivate(temporary, 0x180)) { // 0600
@@ -43,6 +44,53 @@ class Registry {
 
 	public static function remove(path:Null<String>):Void {
 		if (path != null) try FileSystem.deleteFile(path) catch (_:Dynamic) {}
+	}
+
+	static var held:Null<sys.io.FileOutput>;
+	static var heldPath:Null<String>;
+
+	/**
+		Keeps `<id>.lock` open for the app's lifetime. Windows refuses to delete a file another process has open, so a
+		reader that can delete it knows the app has ended without connecting to its port, which there takes about two
+		seconds to be refused.
+	**/
+	static function hold(path:String):Void {
+		if (held != null) return;
+		held = File.write(path);
+		heldPath = path;
+	}
+
+	/** The app's side of `hold`, when it stops. */
+	public static function release():Void {
+		if (held == null) return;
+		try held.close() catch (_:Dynamic) {}
+		held = null;
+		remove(heldPath);
+		heldPath = null;
+	}
+
+	public static function lockPath(entryPath:String):String {
+		return Path.withoutExtension(entryPath) + ".lock";
+	}
+
+	/**
+		True when the app that wrote `entryPath` has certainly ended (its lock could be deleted), false when it is still
+		running, null when this cannot tell: not Windows, or an app from before 0.3.1 that keeps no lock.
+	**/
+	public static function ended(entryPath:String):Null<Bool> {
+		if (Sys.systemName() != "Windows") return null;
+		var lock = lockPath(entryPath);
+		if (!FileSystem.exists(lock)) return null;
+		return try {
+			FileSystem.deleteFile(lock);
+			true;
+		} catch (_:Dynamic) false;
+	}
+
+	/** Forgets an app that has ended: its entry and its lock. */
+	public static function prune(entryPath:String):Void {
+		remove(entryPath);
+		remove(lockPath(entryPath));
 	}
 
 	/** Crash records hold no token. */

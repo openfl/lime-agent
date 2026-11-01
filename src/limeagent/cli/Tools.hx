@@ -134,20 +134,40 @@ class Tools {
 
 	/** Every registered app that answers; entries whose app is gone are removed. */
 	public static function liveApps():Array<LiveApp> {
-		var result = [];
+		var items = [];
 		for (item in Registry.entries()) {
-			var client = new AppClient(item.entry);
-			try {
-				result.push({client: client, info: client.call("info", null, 3)});
-			} catch (error:Unreachable) {
-				if (error.refused) Registry.remove(item.path);
+			if (Registry.ended(item.path) == true) Registry.prune(item.path);
+			else items.push(item);
+		}
+		// Asked all at once: on Windows a refused loopback connection takes about two seconds, and a stuck app three.
+		var answers = new sys.thread.Deque<{index:Int, info:Dynamic, error:Dynamic}>();
+		for (i in 0...items.length) probe(i, new AppClient(items[i].entry), answers);
+		var outcomes = [];
+		for (_ in items) {
+			var answer = answers.pop(true);
+			outcomes[answer.index] = answer;
+		}
+		var result = [];
+		for (i in 0...items.length) {
+			var client = new AppClient(items[i].entry), error:Dynamic = outcomes[i].error;
+			if (error == null) result.push({client: client, info: outcomes[i].info});
+			else if (Std.isOfType(error, Unreachable)) {
+				if ((error : Unreachable).refused) Registry.prune(items[i].path);
 				else result.push({client: client, info: null});
-			} catch (error:AppError) {
+			} else if (Std.isOfType(error, AppError) && (error : AppError).status == 403) {
 				// Another process took the port: this entry's app is gone.
-				if (error.status == 403) Registry.remove(item.path);
+				Registry.prune(items[i].path);
 			}
 		}
 		return result;
+	}
+
+	static function probe(index:Int, client:AppClient, answers:sys.thread.Deque<{index:Int, info:Dynamic, error:Dynamic}>):Void {
+		sys.thread.Thread.create(() -> {
+			var info:Dynamic = null, error:Dynamic = null;
+			try info = client.call("info", null, 3) catch (caught:Dynamic) error = caught;
+			answers.add({index: index, info: info, error: error});
+		});
 	}
 
 	static function resolve(selector:Dynamic):LiveApp {

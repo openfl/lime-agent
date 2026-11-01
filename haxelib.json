@@ -12,9 +12,9 @@
 		"websocket"
 	],
 	"description": "Lets coding agents see, debug and drive a running Lime app through a loopback endpoint (HTTP and WebSocket) and an MCP server.",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"classPath": "src",
-	"releasenote": "A drag tool, and a ui_tree that lists every object in a Graphaxe app with its bounds and whether a click reaches it. Apps can name their objects with LimeAgent.label.",
+	"releasenote": "list_apps and every tool that picks an app no longer wait about two seconds for each app that has ended: apps hold a lock file the MCP server can test on Windows, and it asks the rest at once.",
 	"contributors": [
 		"Dimensionscape"
 	],

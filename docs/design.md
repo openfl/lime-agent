@@ -82,7 +82,7 @@ A per-user directory with one file per running app:
 | Linux | `$XDG_RUNTIME_DIR/lime-agent/apps`, else `~/.local/state/lime-agent/apps` |
 | Any (tests) | `LIME_AGENT_REGISTRY` |
 
-`<pid>.json`: `{protocol, pid, name, title, port, wsPort, token, started, capabilities, lime, frameworks, exe}` (`started` in epoch milliseconds; `wsPort` from 0.2.0). Written atomically after the port is listening; deleted when the app exits. The MCP server prunes an entry whose port refuses connections or whose app rejects its token.
+`<pid>.json`: `{protocol, pid, name, title, port, wsPort, token, started, capabilities, lime, frameworks, exe}` (`started` in epoch milliseconds; `wsPort` from 0.2.0). Written atomically after the port is listening; deleted when the app exits. From 0.3.1 the app also holds `<pid>.lock` (empty, no token) open for as long as it runs. Windows refuses to delete a file another process has open, so on Windows the MCP server knows an app has ended when it can delete its lock, without connecting: a refused loopback connection there takes about two seconds. Otherwise, and for apps from before 0.3.1, it asks every app for `info` at once and prunes an entry whose port refuses connections or whose app rejects its token.
 
 On macOS and Linux the directory is set to 0700 and the file to 0600, and the app reads the modes back. If they are still group or world accessible the token is not written; the endpoint still runs, reachable only by someone who has the token from the environment. Windows relies on the profile directory's ACL (the user, SYSTEM and Administrators).
 

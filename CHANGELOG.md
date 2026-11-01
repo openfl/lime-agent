@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 - 2026-11-01
+
+### Fixed
+
+- `list_apps`, and every tool that has to pick an app, waited about two seconds on Windows for each registry entry
+  left by an app that had ended without removing it, one entry after another: a refused loopback connection there
+  takes that long. With eight such entries a call took 16 seconds. A running app now holds `<pid>.lock` open beside
+  its entry, and on Windows the MCP server prunes an entry at once when it can delete that lock, which Windows only
+  allows once the app has ended. Entries from apps before 0.3.1, and every entry elsewhere, are asked for `info` all
+  at once, so a call waits at most about two seconds however many there are, and three for apps that are stuck.
+
 ## 0.3.0 - 2026-10-24
 
 ### Added
