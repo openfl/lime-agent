@@ -104,7 +104,7 @@ LimeAgent.label = object -> ...;                       // a short name for a dis
 LimeAgent.setStateHooks(snapshot, restore);            // phase 2; stored, unused in phase 1
 ```
 
-Adapters the app adds come first. Built-in tree adapters, picked automatically by what is compiled in (most specific first): **Graphaxe** (`gx.*` controls), **Feathers UI** (`feathers.controls.*`), **OpenFL** display list (any `DisplayObject`, `TextField` text). Password fields are always reported as `[masked]`. A plain Lime app without a framework has no tree unless it adds an adapter.
+Adapters the app adds come first. Built-in tree adapters, picked automatically by what is compiled in (most specific first): **Graphaxe** (every visible object, controls and game objects alike), **Feathers UI** (`feathers.controls.*`), **OpenFL** display list (any `DisplayObject`, `TextField` text). Password fields are always reported as `[masked]`. A plain Lime app without a framework has no tree unless it adds an adapter.
 
 The library has no file access beyond its own registry and crash records, runs no commands, and serves no files.
 
@@ -145,4 +145,4 @@ Phase 2 generalizes Phasor's `ClientHost`: a native host that loads the app as a
 
 ## 8. Status
 
-Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime) and `samples/feathers` (OpenFL and Feathers UI) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The Graphaxe adapter type-checks against Graphaxe's source but has not run against a Graphaxe app. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.
+Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime), `samples/feathers` (OpenFL and Feathers UI) and `samples/graphaxe` (a Graphaxe scene of cards to drag) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.
