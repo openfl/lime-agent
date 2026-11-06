@@ -82,7 +82,8 @@ class Agent {
 			log("trace", text, infos == null ? null : infos.fileName + ":" + infos.lineNumber);
 			previous(value, infos);
 		};
-		application.onUpdate.add(update, false, -100000);
+		// Lime passes the frame time as an Int, some forks (FunkinCrew's) as a Float; the agent needs neither
+		application.onUpdate.add(_ -> update(), false, -100000);
 		application.onExit.add(_ -> stop(), false, -100000);
 		application.onCreateWindow.add(hook);
 	}
@@ -175,7 +176,7 @@ class Agent {
 		failed = true;
 	}
 
-	static function update(_:Int):Void {
+	static function update():Void {
 		if (failed) return;
 		if (server == null) {
 			if (app.window == null) return;
