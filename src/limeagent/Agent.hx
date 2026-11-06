@@ -603,24 +603,27 @@ class Agent {
 	}
 
 	/** One entry per thrown value: OpenFL reports an error once as uncaught, then again when it ends the app. */
-	public static function recordError(error:Dynamic, stack:Null<Array<StackItem>>, fatal:Bool):Void {
+	public static function recordError(error:Dynamic, stack:Null<Array<StackItem>>, fatal:Bool, ?message:String):Void {
 		if (app == null) return;
 		if (lastError != null && lastErrorValue == error) {
 			if (fatal) lastError.fatal = true;
 			return;
 		}
 		lastErrorValue = error;
-		lastError = errors.add({seq: 0, time: Date.now().getTime(), message: describe(error), stack: frames(stack), fatal: fatal});
+		lastError = errors.add({seq: 0, time: Date.now().getTime(), message: message != null ? message : describe(error), stack: frames(stack), fatal: fatal});
 		if (server != null) server.publish("error", lastError);
 		log("error", lastError.message);
 	}
 
-	/** Called from the init macro's wrapper around `Application.exec` with the error that is ending the app. */
-	public static function fatal(error:Dynamic):Void {
+	/**
+		Called from the init macro's wrapper around `Application.exec` with the error that is ending the app, and by
+		adapters for a framework that catches such an error itself and reports it before the app ends.
+	**/
+	public static function fatal(error:Dynamic, ?stack:Array<StackItem>, ?message:String):Void {
 		if (app == null || crashed) return;
 		crashed = true;
-		var stack:Array<StackItem> = Std.isOfType(error, haxe.Exception) ? (cast (cast error : haxe.Exception).stack : Array<StackItem>) : CallStack.exceptionStack();
-		recordError(error, stack, true);
+		if (stack == null) stack = Std.isOfType(error, haxe.Exception) ? (cast (cast error : haxe.Exception).stack : Array<StackItem>) : CallStack.exceptionStack();
+		recordError(error, stack, true, message);
 		if (id != null) try Registry.writeCrash(id, {
 			pid: Native.pid(), name: appName(), time: Date.now().getTime(), message: lastError.message, stack: lastError.stack,
 			logs: logs.tail(50).map(entry -> '[${entry.level}] ${entry.message}')

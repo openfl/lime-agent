@@ -5,6 +5,8 @@ import gx.display.Sprite;
 import gx.events.Event;
 import gx.events.PointerEvent;
 import gx.events.PointerPhase;
+import gx.events.UncaughtErrorEvent;
+import gx.runtime.GraphaxeRuntime;
 import gx.text.TextField;
 import gx.text.TextFormat;
 import gx.ui.Button;
@@ -24,6 +26,8 @@ class Main extends Sprite {
 
 	var cards:Array<Card> = [];
 	var pile:Quad;
+	/** Thrown on the next frame, inside Graphaxe, which catches it. */
+	var pendingError:Null<String>;
 
 	public function new() {
 		super();
@@ -31,11 +35,20 @@ class Main extends Sprite {
 		#if lime_agent
 		LimeAgent.label = object -> Std.isOfType(object, Card) ? (cast object : Card).label : null;
 		LimeAgent.addInfo("cards", () -> [for (card in cards) {name: card.name, label: card.label, x: card.x, y: card.y}]);
+		LimeAgent.addCommand("throw_handled", _ -> pendingError = "sample handled error");
+		LimeAgent.addCommand("crash", _ -> pendingError = "sample graphaxe crash");
 		#end
 	}
 
 	function onAddedToStage(_):Void {
 		removeEventListener(Event.ADDED_TO_STAGE, onAddedToStage);
+		// The app handles one of the errors it throws; the other ends it.
+		GraphaxeRuntime.current.addEventListener(UncaughtErrorEvent.UNCAUGHT_ERROR, event -> if (event.error.message == "sample handled error") event.handle());
+		addEventListener(Event.ENTER_FRAME, _ -> if (pendingError != null) {
+			var message = pendingError;
+			pendingError = null;
+			throw message;
+		});
 		addChild(new Quad(640, 400, 0x26262E));
 
 		pile = new Quad(100, 130, 0x335533);

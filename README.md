@@ -193,6 +193,7 @@ OpenFL, Feathers UI and Graphaxe UI trees are built in. The Graphaxe tree lists 
 - The app answers from its frame loop. If the loop is stuck, the tools say the app is not responding, which is often the clue you need.
 - Screenshots read the window's OpenGL framebuffer. Vulkan windows need `LimeAgent.capture` or a framework adapter that captures (Graphaxe's does).
 - When an app dies on an uncaught exception, lime-agent writes a crash record first, and `errors` returns it. On Windows the dying app may show its own error box until you close it.
+- Graphaxe catches the errors its own callbacks throw. lime-agent lists each one, with the phase it was thrown in, from Graphaxe's `UNCAUGHT_ERROR` event and leaves it unhandled; one that no listener in the app handles is the crash record.
 
 ## Tests
 

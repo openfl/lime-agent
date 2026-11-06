@@ -4,7 +4,10 @@ package limeagent.adapters;
 import gx.display.DisplayObject;
 import gx.display.DisplayObjectContainer;
 import gx.display.Stage;
+import gx.events.UncaughtErrorEvent;
 import gx.runtime.GraphaxeRuntime;
+import haxe.CallStack;
+import lime.app.Application;
 import lime.graphics.Image;
 import limeagent.Adapter;
 
@@ -12,6 +15,56 @@ import limeagent.Adapter;
 class GraphaxeAdapter extends Adapter {
 	public function new() {
 		super("graphaxe");
+	}
+
+	/** Runtimes whose uncaught errors are forwarded, each listened to once. */
+	var listened:Array<GraphaxeRuntime> = [];
+
+	/**
+		Graphaxe catches the errors its runtime's callbacks throw, so they never reach the agent as uncaught. Each
+		runtime's `UNCAUGHT_ERROR` is forwarded to the agent instead, the main window's and any a window opens later.
+	**/
+	override public function install():Void {
+		listen();
+		Application.current.onUpdate.add(_ -> listen(), false, -100000);
+	}
+
+	function listen():Void {
+		listenTo(GraphaxeRuntime.current);
+		for (window in gx.runtime.Window.windows) listenTo(window.runtime);
+	}
+
+	function listenTo(runtime:Null<GraphaxeRuntime>):Void {
+		if (runtime == null || listened.indexOf(runtime) >= 0) return;
+		// Forget runtimes whose windows are gone, so a closed one is not kept alive.
+		listened = listened.filter(old -> old == GraphaxeRuntime.current || gx.runtime.Window.windows.filter(window -> window.runtime == old).length > 0);
+		listened.push(runtime);
+		// Last, after the app's own listeners, so `handled` says whether one of them handled it.
+		runtime.addEventListener(UncaughtErrorEvent.UNCAUGHT_ERROR, forward, -1000000);
+	}
+
+	/**
+		Records the error without handling it. One no listener handled faults the runtime, shows Graphaxe's error box
+		and ends the app, so it is recorded as the crash before the box can hold the app up.
+	**/
+	function forward(event:UncaughtErrorEvent):Void {
+		var error = event.error;
+		// Dispatched from the catch, so the exception stack is the throw site; a thrown string has no other.
+		var stack = CallStack.exceptionStack();
+		if (stack.length == 0 && error != null) stack = (cast error.stack : Array<haxe.CallStack.StackItem>);
+		var message = 'Uncaught Graphaxe runtime error during `${event.phase}`: ${error == null ? "unknown error" : describeError(error)}';
+		#if graphaxe_nonblocking_uncaught_errors
+		Agent.recordError(error, stack, false, message);
+		#else
+		if (event.handled) Agent.recordError(error, stack, false, message);
+		else Agent.fatal(error, stack, message);
+		#end
+	}
+
+	static function describeError(error:haxe.Exception):String {
+		var kind = Type.getClassName(Type.getClass(error));
+		// GraphaxeError wraps whatever was thrown; its message is that value.
+		return kind == null || kind == "gx.errors.GraphaxeError" || kind == "haxe.Exception" ? error.message : '$kind: ${error.message}';
 	}
 
 	override public function active():Bool {

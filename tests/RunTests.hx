@@ -566,6 +566,25 @@ class RunTests {
 		check(cards.filter(c -> c.x == 490).length == 0, "reset: " + Json.stringify(cards));
 		ok("drag moves Graphaxe cards by their pointer events and drops them where asked; covered cards say so");
 		mcp.close();
+
+		// Graphaxe catches what its callbacks throw, so these reach the agent only through UNCAUGHT_ERROR.
+		call(entry, "command", {name: "throw_handled"});
+		var caught:Array<Dynamic> = [];
+		waitFor(() -> (caught = call(entry, "errors").entries).length > 0, 5, "the handled Graphaxe error");
+		check(caught.length == 1 && caught[0].fatal == false && caught[0].message == "Uncaught Graphaxe runtime error during `update`: sample handled error",
+			"handled Graphaxe error: " + Json.stringify(caught));
+		check((caught[0].stack : Array<String>).filter(frame -> frame.indexOf("Main") == 0).length > 0, "its stack reaches the app: " + Json.stringify(caught[0].stack));
+		check(call(entry, "info").app.pid == entry.pid, "the app runs on after an error it handled");
+		ok("an error Graphaxe catches and the app handles is listed by errors, with its phase and stack, and not as fatal");
+
+		try call(entry, "command", {name: "crash"}) catch (_:Dynamic) {}
+		var crash = Path.join([registry, entry.pid + ".crash.json"]);
+		// Graphaxe's own error box holds the app up; the record is written before it opens.
+		waitFor(() -> FileSystem.exists(crash), 5, "Graphaxe crash record");
+		var record = Json.parse(File.getContent(crash));
+		check(record.message == "Uncaught Graphaxe runtime error during `update`: sample graphaxe crash", "Graphaxe crash record: " + Json.stringify(record));
+		check(!FileSystem.exists(entry.path), "a Graphaxe crash removes the registry entry");
+		ok("an error no listener handles is the crash record, written before Graphaxe's error box opens");
 		close(app);
 	}
 
