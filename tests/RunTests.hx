@@ -586,6 +586,8 @@ class RunTests {
 		check(!FileSystem.exists(entry.path), "a Graphaxe crash removes the registry entry");
 		ok("an error no listener handles is the crash record, written before Graphaxe's error box opens");
 		close(app);
+		// Graphaxe logs the error it ended on beside the app's working directory, here the checkout.
+		try FileSystem.deleteFile(Path.join([root, "graphaxe-runtime-errors.log"])) catch (_:Dynamic) {}
 	}
 
 	// Apps
