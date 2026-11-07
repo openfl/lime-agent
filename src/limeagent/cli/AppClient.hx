@@ -57,6 +57,7 @@ class AppClient {
 			+ 'Content-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n';
 		var socket = new Socket();
 		var response:Bytes;
+		var deadline = Sys.time() + timeoutSeconds;
 		try {
 			socket.setTimeout(timeoutSeconds);
 			socket.connect(new Host("127.0.0.1"), port);
@@ -68,7 +69,7 @@ class AppClient {
 			socket.output.writeString(head);
 			socket.output.write(body);
 			socket.output.flush();
-			response = socket.input.readAll();
+			response = readUntilClosed(socket, deadline);
 			socket.close();
 		} catch (error:Dynamic) {
 			socket.close();
@@ -84,5 +85,22 @@ class AppClient {
 			throw new AppError(status, error == null ? "http_" + status : error.code, error == null ? 'HTTP $status' : error.message);
 		}
 		return content;
+	}
+
+	/**
+		The whole answer, read until the app closes the connection, by `deadline`. A socket timeout alone restarts
+		with every byte, so an app that sends a little now and then, as a stalling frame loop writing a large answer
+		can, would hold the call for as long as it kept going.
+	**/
+	static function readUntilClosed(socket:Socket, deadline:Float):Bytes {
+		var buffer = new haxe.io.BytesBuffer(), chunk = Bytes.alloc(65536);
+		while (true) {
+			var left = deadline - Sys.time();
+			if (left <= 0) throw "timed out";
+			socket.setTimeout(left);
+			var read = try socket.input.readBytes(chunk, 0, chunk.length) catch (_:haxe.io.Eof) break;
+			buffer.addBytes(chunk, 0, read);
+		}
+		return buffer.getBytes();
 	}
 }

@@ -45,6 +45,7 @@ class RunTests {
 			endpoint();
 			webSocket();
 			mcp();
+			stalledApp();
 			if (FileSystem.exists(feathersExe)) feathers();
 			else Sys.println("skip Feathers UI sample (not built: samples/feathers)");
 			if (FileSystem.exists(graphaxeExe)) graphaxe();
@@ -497,6 +498,31 @@ class RunTests {
 		check(mcp.tool("list_apps").text.indexOf("windows") < 0, "list_apps counts windows only when there are several");
 		mcp.close();
 		ok("list_windows, and a window argument on ui_tree, screenshot, click, type and wait_idle, work through MCP");
+	}
+
+	// An app whose answer stalls
+
+	/**
+		StalledApp answers info, then starts its logs answer and sends a byte a second without finishing. A socket
+		timeout alone restarts with every byte; the tool must still give up after its own timeout.
+	**/
+	static function stalledApp():Void {
+		var app = new Process("haxe", ["-cp", Path.join([root, "tests"]), "-main", "StalledApp", "--interp"]);
+		apps.push(app);
+		var port = Std.parseInt(app.stdout.readLine());
+		var entry = Path.join([registry, "999999.json"]);
+		File.saveContent(entry, Json.stringify({protocol: 1, pid: 999999, name: "Stalled", title: "Stalled", port: port, wsPort: port,
+			token: "stalled-app-token-stalled-app", started: 0, capabilities: ["info", "logs"], lime: "8.4.0", frameworks: []}));
+		var mcp = new Mcp(root);
+		var started = Sys.time();
+		var result = mcp.tool("logs", {app: "Stalled"});
+		var took = Sys.time() - started;
+		check(result.isError && result.text.indexOf("did not answer") >= 0 && took < 15, 'logs from a stalled app after ${Math.round(took)} s: ' + result.text);
+		mcp.close();
+		FileSystem.deleteFile(entry);
+		try app.kill() catch (_:Dynamic) {}
+		apps.remove(app);
+		ok("a call to an app whose answer stalls gives up after the tool's timeout");
 	}
 
 	// Graphaxe
