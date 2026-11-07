@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Keys reach games built on FunkinCrew's Lime fork, which delivers each key a second time through
+  `onKeyDownPrecise`/`onKeyUpPrecise` with a nanosecond timestamp; Friday Night Funkin' reads note hits only from
+  those. lime-agent dispatches them too, stamped from the clock that game compares against, whenever the window has
+  them. They are found by name, so stock Lime is unaffected and no fork is needed to compile.
+
 ### Fixed
 
 - Errors a Graphaxe app throws in its update, render, input or resize callbacks were missing from `errors`: Graphaxe

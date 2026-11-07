@@ -558,10 +558,27 @@ class Agent {
 			case "mouse_up": window.onMouseUp.dispatch(event.x * sx, event.y * sy, event.button);
 			// Agents scroll down with a positive dy; Lime, like SDL, scrolls up with one.
 			case "wheel": window.onMouseWheel.dispatch(event.dx, -event.dy, MouseWheelMode.LINES);
-			case "key_down": window.onKeyDown.dispatch(event.code, event.modifiers);
-			case "key_up": window.onKeyUp.dispatch(event.code, event.modifiers);
+			case "key_down":
+				window.onKeyDown.dispatch(event.code, event.modifiers);
+				sendPrecise(window, "onKeyDownPrecise", event.code, event.modifiers);
+			case "key_up":
+				window.onKeyUp.dispatch(event.code, event.modifiers);
+				sendPrecise(window, "onKeyUpPrecise", event.code, event.modifiers);
 			case "text": window.onTextInput.dispatch(event.text);
 		}
+	}
+
+	/**
+		FunkinCrew's Lime fork delivers each key twice, as Lime does and again through `onKeyDownPrecise` or
+		`onKeyUpPrecise` with the native event's timestamp, and Friday Night Funkin' listens only to those. Found by
+		name, so stock Lime has nothing to find and lime-agent needs no fork to compile.
+	**/
+	static function sendPrecise(window:Window, name:String, code:Int, modifiers:Int):Void {
+		var signal:Dynamic = Reflect.field(window, name);
+		if (signal == null) return;
+		// The clock native key events are stamped with, and that games compare them against: nanoseconds in that fork.
+		var timestamp = haxe.Int64.fromFloat(@:privateAccess lime._internal.backend.native.NativeCFFI.lime_system_get_timer());
+		Reflect.callMethod(signal, Reflect.field(signal, "dispatch"), [code, modifiers, timestamp]);
 	}
 
 	static function pumpWaiters():Void {
