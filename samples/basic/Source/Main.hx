@@ -2,6 +2,9 @@ package;
 
 import lime.app.Application;
 import lime.graphics.RenderContext;
+import lime.media.AudioBuffer;
+import lime.media.AudioSource;
+import lime.utils.UInt8Array;
 import lime.ui.KeyCode;
 import lime.ui.KeyModifier;
 import lime.ui.MouseButton;
@@ -36,6 +39,10 @@ class Main extends Application {
 	var grabX = 0.0;
 	var grabY = 0.0;
 
+	/** A 441 Hz sine at half scale, played at gain 0.2, and a buffer of silence: known levels for `audio`. */
+	var tone:Null<AudioSource>;
+	var silence:Null<AudioSource>;
+
 	var busyUntil = 0.0;
 	var sensitiveUntil = 0.0;
 
@@ -55,8 +62,42 @@ class Main extends Application {
 			typed = "";
 			return {clicks: clicks};
 		});
+		LimeAgent.addCommand("audio", args -> {
+			switch args == null ? null : args.action {
+				case "play":
+					if (tone == null) {
+						tone = new AudioSource(pcm16(44100, i -> 0.5 * Math.sin(2 * Math.PI * 441 * i / 44100)), 0, null, 1000);
+						tone.gain = 0.2;
+						silence = new AudioSource(pcm16(44100, _ -> 0), 0, null, 1000);
+					}
+					tone.play();
+					silence.play();
+				case "pause": silence.pause();
+				case "stop":
+					if (tone != null) tone.stop();
+					if (silence != null) silence.stop();
+				default: throw "action must be play, pause or stop.";
+			}
+			return {action: args.action};
+		});
 		LimeAgent.addAdapter(new SampleAdapter(this));
 		#end
+	}
+
+	/** One second of mono 16-bit sound at 44.1 kHz from a function of the frame index. */
+	static function pcm16(frames:Int, wave:Int->Float):AudioBuffer {
+		var data = new UInt8Array(frames * 2);
+		for (i in 0...frames) {
+			var value = Math.round(wave(i) * 32767) & 0xFFFF;
+			data[i * 2] = value & 0xFF;
+			data[i * 2 + 1] = value >> 8;
+		}
+		var buffer = new AudioBuffer();
+		buffer.bitsPerSample = 16;
+		buffer.channels = 1;
+		buffer.sampleRate = 44100;
+		buffer.data = data;
+		return buffer;
 	}
 
 	override public function onMouseDown(x:Float, y:Float, button:MouseButton):Void {

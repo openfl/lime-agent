@@ -1,6 +1,6 @@
 # lime-agent
 
-lime-agent lets a coding agent (Claude Code, Codex, Cursor and others) look at, read and drive a Lime app while you develop it. The agent can take a screenshot of your app's window, read its UI as a list of controls, read its logs and errors with stack traces, and click, drag, type, press keys and scroll.
+lime-agent lets a coding agent (Claude Code, Codex, Cursor and others) look at, read and drive a Lime app while you develop it. The agent can take a screenshot of your app's window, read its UI as a list of controls, read its logs and errors with stack traces, hear what it is playing, and click, drag, type, press keys and scroll.
 
 It works with plain Lime, OpenFL, Feathers UI and Graphaxe apps. You add one haxelib and set an environment variable when you launch a development build. Your app's code does not change; native builds use libhxcpp (see [Install](#install)).
 
@@ -60,7 +60,7 @@ In PowerShell:
 $env:LIME_AGENT = '1'; $env:LIME_AGENT_INPUT = '1'; lime test windows
 ```
 
-`LIME_AGENT=1` lets agents look (screenshot, UI tree, logs, errors). `LIME_AGENT_INPUT=1` also lets them click, drag, type, press keys and scroll; leave it out when you only want the agent to watch. On start the app prints a line like `[lime-agent listening on 127.0.0.1:50916 (WebSocket 50917), input on]`.
+`LIME_AGENT=1` lets agents look and listen (screenshot, UI tree, logs, errors, audio). `LIME_AGENT_INPUT=1` also lets them click, drag, type, press keys and scroll; leave it out when you only want the agent to watch. On start the app prints a line like `[lime-agent listening on 127.0.0.1:50916 (WebSocket 50917), input on]`.
 
 ## Connect your agent
 
@@ -117,11 +117,14 @@ To see what the MCP server sees, run `haxelib run lime-agent list` in a terminal
 | `scroll` | Scroll with the mouse wheel, optionally at a point |
 | `logs` | `trace` output and Lime log messages |
 | `errors` | Errors with stack traces; for an app that crashed, its crash record |
+| `audio` | What the app is playing: each sound's name, group, state, position, length, loops, gain and pitch, its level now and the mixed level, once or sampled over a few seconds |
 | `wait_idle` | Wait until the app has handled the input and settled |
 
 Coordinates are pixels in the screenshot, so an agent clicks where it sees something. In `ui_tree`, an object a click cannot reach says so: `no-pointer` when it lets clicks through, `covered` when other objects cover all of it, and `click at x,y` when its centre is covered but another point is not. With one app running, tools use it; with several, they take an `app` argument (the pid or part of the name).
 
 An app can have several windows, such as dialogs opened as windows of their own with OpenFL's `Lib.application.createWindow`. `list_windows` shows them, and `screenshot`, `ui_tree`, `click`, `drag`, `type`, `key`, `scroll` and `wait_idle` take a `window` argument (an id from `list_windows`, or part of its title) to act on one. Without it they act on the main window. A window that has closed is reported as closed, with the windows that are still open.
+
+`audio` lets an agent hear: a build where a song's vocals are missing looks fine in a screenshot, but its vocal track reads silent. Every Lime `AudioSource` the app plays is listed while it plays or is paused, so OpenFL, Flixel and Graphaxe sound is covered without app changes. A sound's level is measured from its decoded samples just behind the play cursor (the last 200 ms by default), times its gain: RMS and peak, linear and in dBFS. The total mixes them. With `durationMs` the tool reads the levels repeatedly (20 times a second by default) and says how often each sound was silent (below -60 dBFS), which tells a silent track from a quiet one. Graphaxe voices are named by their sound's path and listed with their group (`music`, `sfx`); other sounds are named by their asset id when Lime's or OpenFL's asset cache holds them.
 
 Input goes through Lime's own window events, the same path as a real mouse and keyboard, so your app's handlers run exactly as they would for a person.
 
@@ -193,6 +196,7 @@ OpenFL, Feathers UI and Graphaxe UI trees are built in. The Graphaxe tree lists 
 - The app answers from its frame loop. If the loop is stuck, the tools say the app is not responding, which is often the clue you need.
 - Screenshots read the window's OpenGL framebuffer. Vulkan windows need `LimeAgent.capture` or a framework adapter that captures (Graphaxe's does).
 - When an app dies on an uncaught exception, lime-agent writes a crash record first, and `errors` returns it. On Windows the dying app may show its own error box until you close it.
+- Audio levels are what each sound sends to the mixer, not what the speakers play: the system volume and effects applied after the mixer are not included. A streamed sound (Graphaxe's `AudioEngine.stream`, Lime's streamed Vorbis) is listed with its state and position but no level, since its decoded samples are not kept.
 - Graphaxe catches the errors its own callbacks throw. lime-agent lists each one, with the phase it was thrown in, from Graphaxe's `UNCAUGHT_ERROR` event and leaves it unhandled; one that no listener in the app handles is the crash record.
 
 ## Tests

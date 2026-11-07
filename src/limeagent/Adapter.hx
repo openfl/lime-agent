@@ -29,6 +29,20 @@ typedef TreeNode = {
 	?more:Int
 }
 
+/**
+	A sound a framework is playing, by the Lime source it plays through, with what the framework knows of it. The agent
+	measures the source itself; these fields only name it.
+**/
+typedef AudioTrack = {
+	source:lime.media.AudioSource,
+	/** An asset path or id. */
+	?name:String,
+	/** The mixer group it plays in, such as "music" or "sfx". */
+	?group:String,
+	/** The framework's own volume for it, before groups; the source's gain is what reaches the mixer. */
+	?volume:Float
+}
+
 /** Limits for one `tree` request; adapters stop adding nodes once `full()`. */
 class TreeOptions {
 	public var maxNodes(default, null):Int;
@@ -99,6 +113,11 @@ class Adapter {
 	public function requestRender():Void {}
 
 	public function tree(options:TreeOptions):Null<Array<TreeNode>> {
+		return null;
+	}
+
+	/** The sounds the framework is playing or holding paused; null when it has none to describe. Sources not listed are still reported, as plain Lime sources. */
+	public function audio():Null<Array<AudioTrack>> {
 		return null;
 	}
 

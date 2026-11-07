@@ -101,6 +101,11 @@ class Agent {
 		return server != null;
 	}
 
+	/** True from the moment the agent attaches to a launch that asked for it, before the endpoint is up. */
+	static function watching():Bool {
+		return app != null && !failed;
+	}
+
 	static function requested():Bool {
 		#if lime_agent_autostart
 		return true;
@@ -191,6 +196,7 @@ class Agent {
 		server.pump();
 		pumpWaiters();
 		pumpCaptures();
+		Audio.pump();
 	}
 
 	// Requests
@@ -247,6 +253,11 @@ class Agent {
 				};
 				waiters.push({request: request, deadline: Sys.time() + timeout / 1000, quiet: integer(args.quietFrames, 3, 1, 600), idleFrom: -1, started: Sys.time(),
 					window: target, closed: closed});
+			case "audio":
+				if (isSensitive()) throw new AgentError(423, "sensitive", "The app is showing something sensitive; inspection and input are blocked.");
+				var windowMs = integer(args.windowMs, 200, 20, 1000), duration = integer(args.durationMs, 0, 0, 10000);
+				if (duration == 0) ok(request, Audio.snapshot(windowMs));
+				else Audio.sample(request, windowMs, duration, integer(args.rateHz, 20, 1, 60));
 			case "command":
 				requireInput();
 				requireView(app.window);
@@ -285,7 +296,7 @@ class Agent {
 	}
 
 	static function capabilities():Array<String> {
-		var list = ["info", "windows", "screenshot", "logs", "errors", "wait_idle"];
+		var list = ["info", "windows", "screenshot", "logs", "errors", "wait_idle", "audio"];
 		if (adapters.length > 0) list.push("tree");
 		if (input) {
 			list.push("input");
@@ -668,6 +679,11 @@ class Agent {
 
 	static function fail(request:Request, error:AgentError):Void {
 		if (request.waiting()) request.respond(error.status, Endpoint.error(error.code, error.message));
+	}
+
+	/** `fail` for code outside this file, which cannot make an `AgentError`. */
+	static function refuse(request:Request, status:Int, code:String, message:String):Void {
+		fail(request, new AgentError(status, code, message));
 	}
 
 	static function integer(value:Dynamic, fallback:Int, min:Int, max:Null<Int>):Int {

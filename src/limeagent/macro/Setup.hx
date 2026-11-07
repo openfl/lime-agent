@@ -18,6 +18,7 @@ class Setup {
 		}
 		Compiler.addMetadata("@:build(limeagent.macro.Setup.application())", "lime.app.Application");
 		Compiler.addMetadata("@:build(limeagent.macro.Setup.log())", "lime.utils.Log");
+		Compiler.addMetadata("@:build(limeagent.macro.Setup.audioSource())", "lime.media.AudioSource");
 	}
 
 	/** Attaches the agent when the first Application is constructed and records an error that ends `exec`. */
@@ -34,6 +35,18 @@ class Setup {
 					$rethrow;
 					throw error;
 				};
+			default:
+		}
+		return fields;
+	}
+
+	/** Tells the agent when a source starts, pauses, stops or is disposed, so `audio` can list what is playing. */
+	public static function audioSource():Array<Field> {
+		var fields = Context.getBuildFields();
+		for (field in fields) switch field.kind {
+			case FFun(f) if (f.expr != null && ["play", "pause", "stop", "dispose"].indexOf(field.name) >= 0):
+				var call = field.name;
+				f.expr = macro {limeagent.Audio.notify(this, $v{call}); ${f.expr};};
 			default:
 		}
 		return fields;

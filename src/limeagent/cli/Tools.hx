@@ -75,6 +75,14 @@ class Tools {
 				app: APP,
 				since: {type: "integer"}
 			}, true),
+			tool("audio", "What the app is playing: each sound (Lime source, or a Graphaxe voice with its asset path and group) with whether it plays or is paused, "
+				+ "position, length, loops, gain, pitch and its level now (RMS and peak in dBFS, from its decoded samples at the play cursor, times its gain), "
+				+ "and the mixed level of them all. Pass durationMs to read the levels repeatedly over that long, to tell silent from playing but quiet.", {
+				app: APP,
+				windowMs: {type: "integer", description: "Each level covers this much playback before the cursor (default 200, 20 to 1000)."},
+				durationMs: {type: "integer", description: "Read the levels over this long instead of once (at most 10000)."},
+				rateHz: {type: "integer", description: "Readings per second while sampling (default 20, at most 60)."}
+			}, true),
 			tool("wait_idle", "Wait until the app has handled queued input and is not busy, for a few frames in a row. Use after input, before a screenshot.", {
 				app: APP,
 				window: WINDOW,
@@ -130,6 +138,7 @@ class Tools {
 				case "logs": logs(args);
 				case "errors": errors(args);
 				case "wait_idle": waitIdle(args);
+				case "audio": audio(args);
 				default: {text: 'Unknown tool "$name".', isError: true};
 			}
 		} catch (error:AppError) {
@@ -400,6 +409,73 @@ class Tools {
 		var result = app.client.call("wait_idle", request, timeout / 1000 + 5);
 		var closed = result.windowClosed == true ? ' Window ${result.window} has closed.' : "";
 		return result.idle ? {text: 'Idle after ${result.waitedMs} ms.$closed'} : {text: 'Not idle after ${result.waitedMs} ms (${result.reason}).$closed', isError: true};
+	}
+
+	static function audio(args:Dynamic):ToolResult {
+		var app = resolve(args.app);
+		if ((app.info.capabilities : Array<String>).indexOf("audio") < 0)
+			throw 'App ${describe(app.client.entry)} runs a lime-agent older than 0.5.0, which cannot inspect audio. Rebuild it with lime-agent 0.5.0 or later.';
+		var request:Dynamic = {};
+		if (args.windowMs != null) request.windowMs = args.windowMs;
+		if (args.durationMs != null) request.durationMs = args.durationMs;
+		if (args.rateHz != null) request.rateHz = args.rateHz;
+		var duration:Int = args.durationMs == null ? 0 : args.durationMs;
+		var result = app.client.call("audio", request, duration / 1000 + 10);
+		var voices:Array<Dynamic> = result.voices;
+		var sampled = result.samples != null;
+		var lines = [];
+		if (sampled) {
+			var total = result.total;
+			lines.push('Audio of ${describe(app.client.entry)} over ${result.durationMs} ms, ${result.samples} readings of ${result.windowMs} ms each. '
+				+ 'Mixed: ${overall(total)}.');
+		} else {
+			var total = result.total;
+			lines.push('Audio of ${describe(app.client.entry)}: ${voices.length} ${voices.length == 1 ? "sound" : "sounds"}, ${total.playing} playing. '
+				+ 'Mixed level over the last ${result.windowMs} ms: ${level(total)}' + (total.unmeasured > 0 ? ', not counting ${total.unmeasured} that could not be measured.' : "."));
+		}
+		for (voice in voices) {
+			var line = '  #${voice.id} ${voice.group != null ? voice.group : voice.kind}';
+			if (voice.name != null) line += ' "${voice.name}"';
+			line += voice.ended == true ? " ended" : voice.playing ? " playing" : voice.paused ? " paused" : " stopped";
+			line += ' at ${seconds(voice.positionMs)} of ${seconds(voice.lengthMs)}';
+			if (voice.loops != 0) line += voice.loops < 0 ? ", looping" : ', ${voice.loops} more loops';
+			line += ', gain ${fixed(voice.gain)}';
+			if (voice.volume != null) line += ' (volume ${fixed(voice.volume)})';
+			if (voice.pitch != 1) line += ', pitch ${fixed(voice.pitch)}';
+			line += ": " + (sampled ? overall(voice.over) : voice.level == null ? 'level unknown (${voice.unmeasured})' : level(voice.level));
+			lines.push(line);
+		}
+		if (voices.length == 0) lines.push("  Nothing is playing or paused.");
+		if (sampled) {
+			var series:Array<Float> = result.total.rms;
+			lines.push("Mixed RMS over time (dBFS): " + [for (value in series) value < 0.000001 ? "-inf" : Std.string(Math.round(20 * Math.log(value) / Math.log(10)))].join(" "));
+		}
+		return {text: lines.join("\n")};
+	}
+
+	static function level(level:Dynamic):String {
+		return level.rmsDb == null ? "silent" : '${level.rmsDb} dBFS RMS, peak ${level.peakDb} dBFS';
+	}
+
+	/** A sampled summary: the share of silent readings tells "silent" from "playing but quiet". */
+	static function overall(over:Dynamic):String {
+		if (over.readings == 0) return "level unknown (no decoded samples)";
+		var silent = Math.round(over.silent * 100);
+		if (silent == 100) return 'silent in all ${over.readings} readings';
+		return 'mean ${decibels(over.meanRms)}, loudest ${decibels(over.maxRms)} dBFS RMS, peak ${decibels(over.maxPeak)} dBFS'
+			+ (silent > 0 ? ', silent in $silent% of ${over.readings} readings' : "");
+	}
+
+	static function decibels(value:Float):String {
+		return value < 0.000001 ? "-inf" : Std.string(Math.round(20 * Math.log(value) / Math.log(10) * 10) / 10);
+	}
+
+	static function seconds(ms:Dynamic):String {
+		return Std.string(Math.round(ms / 100) / 10) + " s";
+	}
+
+	static function fixed(value:Float):String {
+		return Std.string(Math.round(value * 100) / 100);
 	}
 
 	static function explain(error:AppError):String {

@@ -4,6 +4,15 @@
 
 ### Added
 
+- Agents can hear. An `audio` op and MCP tool list what an app is playing: each sound with its name or asset path when
+  known, whether it plays or is paused, position and length, loops, gain, pitch, Graphaxe group and volume, and its
+  level now, RMS and peak (linear and dBFS) from its decoded samples at the play cursor times its gain, plus the mixed
+  level of them all. `durationMs` reads the levels repeatedly (`rateHz`, default 20) and reports each sound's series
+  and how often it was silent, to tell a silent track from a quiet one. Every Lime `AudioSource` is tracked through a
+  build macro, so OpenFL, Flixel and Graphaxe sound is covered with no change to Lime or the app; the Graphaxe adapter
+  adds paths and groups (`Adapter.audio()` lets any adapter name its sounds). Streamed sounds are listed without a
+  level. `samples/basic` plays a tone and silence, `samples/graphaxe` a tone as music, and the tests check their
+  levels.
 - Keys reach games built on FunkinCrew's Lime fork, which delivers each key a second time through
   `onKeyDownPrecise`/`onKeyUpPrecise` with a nanosecond timestamp; Friday Night Funkin' reads note hits only from
   those. lime-agent dispatches them too, stamped from the clock that game compares against, whenever the window has

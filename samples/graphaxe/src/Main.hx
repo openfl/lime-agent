@@ -1,5 +1,6 @@
 package;
 
+import gx.audio.PlaybackOptions;
 import gx.display.Quad;
 import gx.display.Sprite;
 import gx.events.Event;
@@ -37,6 +38,18 @@ class Main extends Sprite {
 		LimeAgent.addInfo("cards", () -> [for (card in cards) {name: card.name, label: card.label, x: card.x, y: card.y}]);
 		LimeAgent.addCommand("throw_handled", _ -> pendingError = "sample handled error");
 		LimeAgent.addCommand("crash", _ -> pendingError = "sample graphaxe crash");
+		// The tone as music at volume 0.5, looping; a known level for `audio`.
+		LimeAgent.addCommand("tone", args -> {
+			var audio = GraphaxeRuntime.current.audio;
+			if (args != null && args.stop == true) audio.stopAll();
+			else audio.load("assets/tone.wav", sound -> {
+				var options = new PlaybackOptions();
+				options.loops = -1;
+				options.volume = 0.5;
+				audio.playMusic(sound, options);
+			}, error -> trace('tone: $error'));
+			return true;
+		});
 		#end
 	}
 

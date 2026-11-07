@@ -2,6 +2,7 @@ package;
 
 import gx.build.Project;
 import gx.build.ProjectSpec;
+import gx.build.ProjectSpec.AssetRule;
 import gx.build.ProjectSpec.LibrarySpec;
 import gx.utils.ScaleMode;
 import gx.utils.StageAlign;
@@ -13,6 +14,8 @@ class Graphaxe {
 		.source("src")
 		.library(LibrarySpec.haxelib("lime-agent"))
 		.identity("LimeAgentGraphaxe", "Lime Agent Graphaxe Sample")
+		// A 450 Hz sine at half scale, 0.2 s long, for the audio tests
+		.asset(AssetRule.copy("assets", "assets"))
 		.window(function(window) {
 			window.size(640, 400);
 			window.background(0x26262E);

@@ -147,6 +147,37 @@ class RunTests {
 		expectError(entry, "command", {name: "launch_missiles"}, 404, "unknown_op");
 		ok("app commands run by name");
 
+		var none = call(entry, "audio");
+		check((none.voices : Array<Dynamic>).length == 0 && none.total.rms == 0 && none.total.rmsDb == null, "nothing plays yet: " + Json.stringify(none));
+		call(entry, "command", {name: "audio", args: {action: "play"}});
+		var heard = call(entry, "audio");
+		var voices:Array<Dynamic> = heard.voices;
+		check(voices.length == 2 && heard.total.playing == 2, "the tone and the silence: " + Json.stringify(heard));
+		var tone = voices.filter(v -> v.gain == 0.2)[0], quiet = voices.filter(v -> v.gain == 1)[0];
+		check(tone.playing && tone.kind == "lime" && tone.lengthMs == 1000 && tone.sampleRate == 44100 && tone.channels == 1 && tone.loops > 0, "the tone's state: " + Json.stringify(tone));
+		// A sine at half scale has an RMS of 0.5 / sqrt(2); the source plays it at gain 0.2.
+		near(tone.level.rms, 0.5 / Math.sqrt(2) * 0.2, 0.02, "the tone's RMS is its samples' times its gain");
+		near(tone.level.peak, 0.1, 0.02, "the tone's peak");
+		check(Math.abs(tone.level.rmsDb + 23) < 0.3, "and in dBFS: " + tone.level.rmsDb);
+		check(quiet.playing && quiet.level.rms == 0 && quiet.level.peak == 0 && quiet.level.rmsDb == null, "silence plays at level zero: " + Json.stringify(quiet));
+		near(heard.total.rms, tone.level.rms, 0.05, "the mix is the tone alone");
+		ok("audio lists what plays, with each source's level and the mix");
+
+		call(entry, "command", {name: "audio", args: {action: "pause"}});
+		var sampled = call(entry, "audio", {durationMs: 600, rateHz: 20});
+		var times:Array<Int> = sampled.times;
+		check(sampled.samples >= 8 && times.length == sampled.samples && times[times.length - 1] >= 600, "readings across the window: " + times.join(","));
+		var sampledVoices:Array<Dynamic> = sampled.voices;
+		var steady = sampledVoices.filter(v -> v.id == tone.id)[0], paused = sampledVoices.filter(v -> v.id == quiet.id)[0];
+		check(steady.over.readings == sampled.samples && steady.over.silent == 0 && (steady.series.rms : Array<Dynamic>).length == sampled.samples, "the tone in every reading");
+		near(steady.over.meanRms, 0.5 / Math.sqrt(2) * 0.2, 0.02, "the tone's mean RMS");
+		check(paused.paused == true && paused.playing == false && paused.over.silent == 1, "the paused silence: " + Json.stringify(paused));
+		near(sampled.total.meanRms, steady.over.meanRms, 0.05, "the mix over the window");
+		call(entry, "command", {name: "audio", args: {action: "stop"}});
+		check((call(entry, "audio").voices : Array<Dynamic>).length == 0, "stopped sources are dropped");
+		expectError(entry, "audio", {durationMs: 20000}, 400, "bad_request");
+		ok("sampling over a window tells a tone from silence; paused sources stay listed, stopped ones go");
+
 		send(entry, [{type: "key_down", key: "f2"}]); // busy for 0.5 s
 		var waited = call(entry, "wait_idle", {timeoutMs: 100});
 		check(waited.idle == false && waited.reason == "app busy", "wait_idle times out while busy");
@@ -273,7 +304,7 @@ class RunTests {
 		check(Reflect.fields(rpc("ping").result).length == 0, "ping");
 		check(rpc("no/such/method").error.code == -32601, "unknown method");
 		var names = [for (t in (rpc("tools/list").result.tools : Array<Dynamic>)) t.name];
-		var expected = ["list_apps", "list_windows", "screenshot", "ui_tree", "click", "drag", "type", "key", "scroll", "logs", "errors", "wait_idle"];
+		var expected = ["list_apps", "list_windows", "screenshot", "ui_tree", "click", "drag", "type", "key", "scroll", "logs", "errors", "audio", "wait_idle"];
 		check(names.join(",") == expected.join(","), "tool list: " + names.join(","));
 		ok("MCP handshake, ping, unknown methods and the tool list");
 
@@ -312,6 +343,16 @@ class RunTests {
 		check(bad.isError && bad.text.indexOf("outside") >= 0, "an out-of-view click is a tool error");
 		check(tool("frobnicate").isError, "unknown tool");
 		ok("screenshot, ui_tree, click, type, key, scroll, logs, errors and wait_idle work through MCP");
+
+		check(tool("audio").text.indexOf("Nothing is playing") >= 0, "audio with nothing playing");
+		call(first.entry, "command", {name: "audio", args: {action: "play"}});
+		var heard = tool("audio").text;
+		check(heard.indexOf("2 sounds, 2 playing") >= 0 && ~/lime playing at [0-9.]+ s of 1 s, [0-9]+ more loops, gain 0.2: -23(\.[0-9])? dBFS RMS, peak -20 dBFS/.match(heard)
+			&& heard.indexOf("gain 1: silent") >= 0, "audio tool: " + heard);
+		var over = tool("audio", {durationMs: 400, rateHz: 10}).text;
+		check(over.indexOf("silent in all") >= 0 && ~/mean -23(\.[0-9])?, loudest/.match(over) && over.indexOf("Mixed RMS over time (dBFS): -23 -23") >= 0, "sampled audio tool: " + over);
+		call(first.entry, "command", {name: "audio", args: {action: "stop"}});
+		ok("audio through MCP names each sound, its level and the mix, once or over time");
 
 		var scale:Float = call(first.entry, "info").window.scale;
 		var chip = ~/Chip #chip \[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\]/;
@@ -593,6 +634,20 @@ class RunTests {
 		ok("drag moves Graphaxe cards by their pointer events and drops them where asked; covered cards say so");
 		mcp.close();
 
+		call(entry, "command", {name: "tone"});
+		var music:Dynamic = null;
+		waitFor(() -> (music = (call(entry, "audio").voices : Array<Dynamic>).filter(v -> v.playing)[0]) != null, 5, "the Graphaxe tone");
+		var heard = call(entry, "audio");
+		var sounds:Array<Dynamic> = heard.voices;
+		music = sounds[0];
+		check(sounds.length == 1 && music.kind == "graphaxe" && music.name == "assets/tone.wav" && music.group == "music", "one voice, by path and group: " + Json.stringify(heard));
+		check(music.volume == 0.5 && music.gain == 0.5 && music.sampleRate == 22050 && music.lengthMs == 200, "its volume, gain and format: " + Json.stringify(music));
+		near(music.level.rms, 0.5 / Math.sqrt(2) * 0.5, 0.03, "the voice's RMS");
+		near(heard.total.rms, music.level.rms, 0.05, "the mix");
+		call(entry, "command", {name: "tone", args: {stop: true}});
+		check((call(entry, "audio").voices : Array<Dynamic>).length == 0, "a stopped voice is gone");
+		ok("a Graphaxe voice is listed once, by its sound's path and its group, with its level");
+
 		// Graphaxe catches what its callbacks throw, so these reach the agent only through UNCAUGHT_ERROR.
 		call(entry, "command", {name: "throw_handled"});
 		var caught:Array<Dynamic> = [];
@@ -726,6 +781,11 @@ class RunTests {
 	}
 
 	// Assertions
+
+	/** `value` within `tolerance` of `expected`, as a share of it. */
+	static function near(value:Float, expected:Float, tolerance:Float, what:String):Void {
+		check(Math.abs(value - expected) <= Math.abs(expected) * tolerance, '$what: $value, expected $expected');
+	}
 
 	static function check(condition:Bool, what:String):Void {
 		if (!condition) throw what;

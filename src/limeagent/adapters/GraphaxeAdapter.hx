@@ -92,6 +92,27 @@ class GraphaxeAdapter extends Adapter {
 	}
 
 	/**
+		Each engine's voices, by the Lime source each plays through, with the sound's path, its group and its own
+		volume. The source is a private detail of Graphaxe's Lime backend, so it is found by name; a voice on another
+		backend is left out and its sound is listed as a plain Lime source, if it is one.
+	**/
+	override public function audio():Null<Array<AudioTrack>> {
+		var tracks:Array<AudioTrack> = [];
+		for (engine in gx.audio.AudioEngine.getEngines()) for (voice in engine.getVoices()) {
+			var handle:Dynamic = Reflect.field(voice, "handle");
+			var source:Dynamic = handle == null ? null : Reflect.field(handle, "source");
+			if (!Std.isOfType(source, lime.media.AudioSource)) continue;
+			tracks.push({
+				source: source,
+				name: voice.sound == null ? null : voice.sound.path,
+				group: voice.group == null ? null : voice.group.name,
+				volume: voice.volume
+			});
+		}
+		return tracks;
+	}
+
+	/**
 		Every visible object, not only controls: a game draws its cards and pieces with sprites, quads and images, so
 		each is listed with its class, name, label and text, its bounds on the stage, and whether a click reaches it.
 	**/
