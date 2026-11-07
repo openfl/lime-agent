@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- A tool call could wait forever on an app that started its answer and then sent a little at a time without
+  finishing, as a stalling frame loop writing a large `logs` answer can: the socket timeout restarted with every byte.
+  Each call now gives up when its own timeout runs out, and says the app did not answer.
 - Errors a Graphaxe app throws in its update, render, input or resize callbacks were missing from `errors`: Graphaxe
   catches them and shows its own error box. The Graphaxe adapter now listens for `UncaughtErrorEvent.UNCAUGHT_ERROR`
   on each runtime and lists every one with its phase and stack, without marking it handled. One no listener in the app
