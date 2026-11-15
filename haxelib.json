@@ -20,7 +20,7 @@
 	],
 	"dependencies": {
 		"lime": "",
-		"crossbyte": "1.0.0",
+		"crossbyte": "",
 		"libhxcpp": ""
 	}
 }
