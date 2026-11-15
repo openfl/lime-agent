@@ -77,6 +77,17 @@ class GraphaxeAdapter extends Adapter {
 		return {width: stage.stageWidth, height: stage.stageHeight};
 	}
 
+	override public function inputPosition(x:Float, y:Float):Null<{x:Float, y:Float}> {
+		var runtime = GraphaxeRuntime.current;
+		var host = runtime.window;
+		if (host == null || host.nativeWindow != window) return null;
+		var bounds = host.getStageViewBounds();
+		return {
+			x: bounds.x + x * bounds.width / runtime.stage.stageWidth,
+			y: bounds.y + y * bounds.height / runtime.stage.stageHeight
+		};
+	}
+
 	override public function capture():Null<Image> {
 		if (!active()) return null;
 		var pixels = GraphaxeRuntime.current.capture(1);

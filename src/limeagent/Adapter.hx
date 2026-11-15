@@ -104,6 +104,11 @@ class Adapter {
 		return null;
 	}
 
+	/** Maps a screenshot point into Lime's logical window coordinates, if the view is fitted inside it. */
+	public function inputPosition(x:Float, y:Float):Null<{x:Float, y:Float}> {
+		return null;
+	}
+
 	/** An image of exactly `viewSize()`, taken immediately; null to use the window framebuffer at the end of the next render. */
 	public function capture():Null<Image> {
 		return null;

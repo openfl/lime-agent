@@ -304,7 +304,8 @@ class RunTests {
 		check(Reflect.fields(rpc("ping").result).length == 0, "ping");
 		check(rpc("no/such/method").error.code == -32601, "unknown method");
 		var names = [for (t in (rpc("tools/list").result.tools : Array<Dynamic>)) t.name];
-		var expected = ["list_apps", "list_windows", "screenshot", "ui_tree", "click", "drag", "type", "key", "scroll", "logs", "errors", "audio", "wait_idle"];
+		var expected = ["list_apps", "app_info", "app_command", "list_windows", "screenshot", "ui_tree", "click", "drag", "input_sequence", "type", "key", "scroll", "logs",
+			"errors", "audio", "wait_idle"];
 		check(names.join(",") == expected.join(","), "tool list: " + names.join(","));
 		ok("MCP handshake, ping, unknown methods and the tool list");
 
@@ -341,17 +342,31 @@ class RunTests {
 		check(tool("errors").text.indexOf("sample reported error") >= 0, "errors tool");
 		var bad = tool("click", {x: 99999, y: 0});
 		check(bad.isError && bad.text.indexOf("outside") >= 0, "an out-of-view click is a tool error");
+		var press = {type: "mouse_down", x: cx, y: cy};
+		var release = {type: "mouse_up", x: cx, y: cy};
+		var rejected = tool("input_sequence", {events: [press, release, {type: "mouse_move", x: 99999, y: 0}]});
+		check(rejected.isError && rejected.text.indexOf("outside") >= 0, "an invalid event rejects the entire batch");
+		check(Json.parse(tool("app_info").text).extra.clicks == 1, "rejected batch leaves the counter unchanged");
+		check(!tool("input_sequence", {events: [{type: "mouse_move", x: cx, y: cy}, press, release]}).isError, "input sequence");
+		check(Json.parse(tool("app_info").text).extra.clicks == 2, "app info reports the counter after the sequence");
 		check(tool("frobnicate").isError, "unknown tool");
 		ok("screenshot, ui_tree, click, type, key, scroll, logs, errors and wait_idle work through MCP");
 
+		var info = Json.parse(tool("app_info").text);
+		check((info.capabilities : Array<String>).contains("command:reset"), "app_info discovers the reset command");
+		var reset = tool("app_command", {name: "reset"});
+		check(!reset.isError && Json.parse(reset.text).clicks == 0, "app_command returns the reset result");
+		check(tool("app_command", {name: "unknown"}).isError, "unknown app commands return a tool error");
+		check(tool("app_command", {name: "reset", args: []}).isError, "command args must be an object");
+
 		check(tool("audio").text.indexOf("Nothing is playing") >= 0, "audio with nothing playing");
-		call(first.entry, "command", {name: "audio", args: {action: "play"}});
+		check(!tool("app_command", {name: "audio", args: {action: "play"}}).isError, "app_command forwards arguments");
 		var heard = tool("audio").text;
 		check(heard.indexOf("2 sounds, 2 playing") >= 0 && ~/lime playing at [0-9.]+ s of 1 s, [0-9]+ more loops, gain 0.2: -23(\.[0-9])? dBFS RMS, peak -20 dBFS/.match(heard)
 			&& heard.indexOf("gain 1: silent") >= 0, "audio tool: " + heard);
 		var over = tool("audio", {durationMs: 400, rateHz: 10}).text;
 		check(over.indexOf("silent in all") >= 0 && ~/mean -23(\.[0-9])?, loudest/.match(over) && over.indexOf("Mixed RMS over time (dBFS): -23 -23") >= 0, "sampled audio tool: " + over);
-		call(first.entry, "command", {name: "audio", args: {action: "stop"}});
+		check(!tool("app_command", {name: "audio", args: {action: "stop"}}).isError, "app_command stops audio");
 		ok("audio through MCP names each sound, its level and the mix, once or over time");
 
 		var scale:Float = call(first.entry, "info").window.scale;
@@ -383,6 +398,8 @@ class RunTests {
 		check(refused.isError && refused.text.indexOf("LIME_AGENT_INPUT=1") >= 0, "input refusal explains how to enable it");
 		var noDrag = tool("drag", {app: Std.string(second.entry.pid), fromX: 10, fromY: 10, toX: 20, toY: 20});
 		check(noDrag.isError && noDrag.text.indexOf("LIME_AGENT_INPUT=1") >= 0, "drag needs input enabled");
+		var noCommand = tool("app_command", {app: Std.string(second.entry.pid), name: "reset"});
+		check(noCommand.isError && noCommand.text.indexOf("LIME_AGENT_INPUT=1") >= 0, "app_command needs input enabled");
 		close(second);
 		ok("with two apps, tools ask which one; pids select; input refusals say how to enable input");
 

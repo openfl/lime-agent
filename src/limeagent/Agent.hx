@@ -561,12 +561,14 @@ class Agent {
 	/** Through `target`'s own signals, as Lime delivers that window's real mouse and keyboard. */
 	static function send(event:Dynamic, target:Window):Void {
 		var window = target;
-		var view = viewSize(target);
-		var sx = window.width / view.width, sy = window.height / view.height;
 		switch (event.type : String) {
-			case "mouse_move": window.onMouseMove.dispatch(event.x * sx, event.y * sy);
-			case "mouse_down": window.onMouseDown.dispatch(event.x * sx, event.y * sy, event.button);
-			case "mouse_up": window.onMouseUp.dispatch(event.x * sx, event.y * sy, event.button);
+			case "mouse_move", "mouse_down", "mouse_up":
+				var point = inputPosition(target, event.x, event.y);
+				switch (event.type : String) {
+					case "mouse_move": window.onMouseMove.dispatch(point.x, point.y);
+					case "mouse_down": window.onMouseDown.dispatch(point.x, point.y, event.button);
+					case "mouse_up": window.onMouseUp.dispatch(point.x, point.y, event.button);
+				}
 			// Agents scroll down with a positive dy; Lime, like SDL, scrolls up with one.
 			case "wheel": window.onMouseWheel.dispatch(event.dx, -event.dy, MouseWheelMode.LINES);
 			case "key_down":
@@ -577,6 +579,15 @@ class Agent {
 				sendPrecise(window, "onKeyUpPrecise", event.code, event.modifiers);
 			case "text": window.onTextInput.dispatch(event.text);
 		}
+	}
+
+	static function inputPosition(target:Window, x:Float, y:Float):{x:Float, y:Float} {
+		for (adapter in activeAdapters(target)) {
+			var point = adapter.inputPosition(x, y);
+			if (point != null) return point;
+		}
+		var view = viewSize(target);
+		return {x: x * target.width / view.width, y: y * target.height / view.height};
 	}
 
 	/**

@@ -13,8 +13,9 @@ class McpServer {
 	static var PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 	static var INSTRUCTIONS = "Inspect and drive running Lime/OpenFL apps that were launched with LIME_AGENT=1. "
-		+ "Start with list_apps. Coordinates for click, drag and scroll are pixels in the screenshot image. "
-		+ "After input, call wait_idle before taking a screenshot. Input needs the app to be launched with LIME_AGENT_INPUT=1.";
+		+ "Start with list_apps. Coordinates for click, drag, input_sequence and scroll are pixels in the screenshot image. "
+		+ "Use app_info to discover app commands and app_command to run them. "
+		+ "After input, call wait_idle before taking a screenshot. Input and commands need LIME_AGENT_INPUT=1.";
 
 	public static function run():Void {
 		var input = Sys.stdin();

@@ -17,6 +17,12 @@ class Tools {
 	public static function definitions():Array<Dynamic> {
 		return [
 			tool("list_apps", "List running Lime apps that have lime-agent enabled, with their window size and whether input is allowed, plus recent crashes.", {}, true),
+			tool("app_info", "Read the app's current info as JSON, including capabilities, view size, and any app-specific inspection data in extra.", {app: APP}, true),
+			tool("app_command", "Run a command registered by the app. Find command names in app_info capabilities (command:<name>) and app-specific arguments in extra.", {
+				app: APP,
+				name: {type: "string", minLength: 1},
+				args: {type: "object", description: "Arguments accepted by the registered command."}
+			}, false, ["name"]),
 			tool("list_windows", "List the app's open windows: id, title, size, position, which is the main one and which has focus. "
 				+ "Dialogs an app opens as windows of their own show here; pass a window's id to the other tools to act on it.", {app: APP}, true),
 			tool("screenshot", "Capture one of the app's windows as a PNG (the main window unless window is given). Coordinates for click, drag and scroll are pixels in this image.",
@@ -49,6 +55,27 @@ class Tools {
 				steps: {type: "integer", description: "Moves from the start to the end (default 10, at most 100)."},
 				holdMs: {type: "integer", description: "Hold the button at the start this long before moving, for apps that wait for a long press (default 0, at most 10000)."}
 			}, false, ["fromX", "fromY", "toX", "toY"]),
+			tool("input_sequence", "Replay 1 to 200 events through the window's own Lime events, one per frame. "
+				+ "Use screenshot pixels for pointer events. To inspect a held gesture, send the down and moves first, then send the up in a later call.", {
+				app: APP,
+				window: WINDOW,
+				events: {type: "array", minItems: 1, maxItems: 200, items: {
+					type: "object",
+					required: ["type"],
+					additionalProperties: false,
+					properties: {
+						type: {type: "string", "enum": ["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"]},
+						x: {type: "number", description: "Required for mouse events. For wheel events, x and y are optional as a pair."},
+						y: {type: "number"},
+						button: {type: "string", "enum": ["left", "right", "middle"]},
+						dx: {type: "number", description: "Horizontal wheel steps."},
+						dy: {type: "number", description: "Vertical wheel steps."},
+						key: {type: "string", description: "Required for key_down and key_up. Use the same key names as the key tool."},
+						modifiers: {type: "array", items: {type: "string", "enum": ["ctrl", "shift", "alt", "meta"]}},
+						text: {type: "string", description: "Required for a text event."}
+					}
+				}}
+			}, false, ["events"]),
 			tool("type", "Type text into the focused control of a window, as committed text input.", {app: APP, window: WINDOW, text: {type: "string"}}, false, ["text"]),
 			tool("key", "Press a key, with optional modifiers. Keys: letters, digits, punctuation, enter, tab, escape, backspace, delete, space, arrows (left, right, up, down), home, end, pageup, pagedown, insert, f1-f12.", {
 				app: APP,
@@ -102,6 +129,13 @@ class Tools {
 		try {
 			return switch name {
 				case "list_apps": listApps();
+				case "app_info": {text: Json.stringify(resolve(args.app).info, null, "  ")};
+				case "app_command":
+					if (!Std.isOfType(args.name, String) || StringTools.trim(args.name) == "") throw "name must be a command name.";
+					var commandArgs = args.args == null ? {} : args.args;
+					if (Type.typeof(commandArgs) != TObject) throw "args must be an object.";
+					var response = resolve(args.app).client.call("command", {name: args.name, args: commandArgs});
+					{text: Json.stringify(response.result)};
 				case "list_windows": listWindows(args);
 				case "screenshot": screenshot(args);
 				case "ui_tree": uiTree(args);
@@ -114,6 +148,10 @@ class Tools {
 					if (args.double == true) events = events.concat(press);
 					input(args, events, '${args.double == true ? "Double-clicked" : "Clicked"} $button at $x,$y.');
 				case "drag": drag(args);
+				case "input_sequence":
+					if (!Std.isOfType(args.events, Array)) throw "events must be an array.";
+					var events:Array<Dynamic> = args.events;
+					input(args, events, 'Sent ${events.length} input events.');
 				case "type":
 					if (!Std.isOfType(args.text, String)) throw "text is required.";
 					input(args, [{type: "text", text: args.text}], 'Typed ${(args.text : String).length} characters.');
@@ -480,7 +518,7 @@ class Tools {
 
 	static function explain(error:AppError):String {
 		return switch error.code {
-			case "input_disabled": "Input is off for this app. Relaunch it with LIME_AGENT_INPUT=1 to allow click, type, key and scroll.";
+			case "input_disabled": "Input is off for this app. Relaunch it with LIME_AGENT_INPUT=1 to allow input.";
 			case "sensitive": "The app is showing something sensitive, such as a password or key entry. Screenshots, the UI tree and input are blocked until it closes.";
 			case "unauthorized": "The app refused the registry token; it may have restarted. Call list_apps.";
 			default: error.message;

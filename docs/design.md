@@ -121,6 +121,7 @@ The library has no file access beyond its own registry and crash records, runs n
 | Tool | Does |
 | --- | --- |
 | `list_apps` | Running apps (pid, name, title, size, capabilities, input on or off, how many windows) and recent crashes |
+| `app_info` | Current `info` as JSON, including the app's `extra` fields when available |
 | `list_windows` | The app's open windows: id, title, size, position, main, focus |
 | `screenshot` | One of the app's windows as an image |
 | `ui_tree` | The UI as an indented outline, one control per line with its bounds |
@@ -133,6 +134,10 @@ The library has no file access beyond its own registry and crash records, runs n
 | `errors` | Errors with stacks, including the crash record of an app that died |
 | `audio` | Each sound with its state and level, and the mix; `windowMs`, `durationMs`, `rateHz` |
 | `wait_idle` | Wait until the app has settled after input |
+
+`input_sequence` passes an `events` array to the same input queue as
+`click` and `drag`. It takes the same optional `window` argument and
+supports inspecting between batches of a held gesture.
 
 A tool for a capability the app does not advertise returns a plain explanation instead of failing. Later capabilities (`reload`) get new tools in the MCP server; existing tools do not change.
 

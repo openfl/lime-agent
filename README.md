@@ -107,11 +107,14 @@ To see what the MCP server sees, run `haxelib run lime-agent list` in a terminal
 | Tool | What it does |
 | --- | --- |
 | `list_apps` | Running apps with lime-agent on, their window size, whether input is allowed, and recent crashes |
+| `app_info` | Current app info as JSON, including capabilities, window size and app-specific data registered with `LimeAgent.addInfo` |
+| `app_command` | Run an app command by name with a JSON arguments object. Discover command names in `app_info` under capabilities. |
 | `list_windows` | The app's open windows: id, title, size, position, which is the main one and which has focus |
 | `screenshot` | One of the app's windows as an image |
 | `ui_tree` | The UI as an outline: kind, name, label, text and bounds of each control or game object, and whether a click reaches it |
 | `click` | Click at a point (left, right or middle; double-click) |
 | `drag` | Press at one point, move to another one frame at a time and release there: drag and drop, sliders, selections |
+| `input_sequence` | Replay mouse, key, wheel or text events one per frame. Send arbitrary paths or pause between batches to inspect a held gesture. |
 | `type` | Type text into the focused control |
 | `key` | Press a key, with ctrl, shift, alt or meta |
 | `scroll` | Scroll with the mouse wheel, optionally at a point |
@@ -122,7 +125,7 @@ To see what the MCP server sees, run `haxelib run lime-agent list` in a terminal
 
 Coordinates are pixels in the screenshot, so an agent clicks where it sees something. In `ui_tree`, an object a click cannot reach says so: `no-pointer` when it lets clicks through, `covered` when other objects cover all of it, and `click at x,y` when its centre is covered but another point is not. With one app running, tools use it; with several, they take an `app` argument (the pid or part of the name).
 
-An app can have several windows, such as dialogs opened as windows of their own with OpenFL's `Lib.application.createWindow`. `list_windows` shows them, and `screenshot`, `ui_tree`, `click`, `drag`, `type`, `key`, `scroll` and `wait_idle` take a `window` argument (an id from `list_windows`, or part of its title) to act on one. Without it they act on the main window. A window that has closed is reported as closed, with the windows that are still open.
+An app can have several windows, such as dialogs opened as windows of their own with OpenFL's `Lib.application.createWindow`. `list_windows` shows them, and `screenshot`, `ui_tree`, `click`, `drag`, `input_sequence`, `type`, `key`, `scroll` and `wait_idle` take a `window` argument (an id from `list_windows`, or part of its title) to act on one. Without it they act on the main window. A window that has closed is reported as closed, with the windows that are still open.
 
 `audio` lets an agent hear: a build where a song's vocals are missing looks fine in a screenshot, but its vocal track reads silent. Every Lime `AudioSource` the app plays is listed while it plays or is paused, so OpenFL, Flixel and Graphaxe sound is covered without app changes. A sound's level is measured from its decoded samples just behind the play cursor (the last 200 ms by default), times its gain: RMS and peak, linear and in dBFS. The total mixes them. With `durationMs` the tool reads the levels repeatedly (20 times a second by default) and says how often each sound was silent (below -60 dBFS), which tells a silent track from a quiet one. Graphaxe voices are named by their sound's path and listed with their group (`music`, `sfx`); other sounds are named by their asset id when Lime's or OpenFL's asset cache holds them.
 
