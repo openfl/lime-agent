@@ -105,6 +105,7 @@ LimeAgent.addInfo("workspace", () -> store.root);      // extra facts in info
 LimeAgent.addCommand("open_preferences", args -> {...}); // app-chosen actions, advertised as command:<name>
 LimeAgent.reportError(error);                          // errors the app caught itself
 LimeAgent.capture = window -> renderer.capture();      // replace readPixels (Vulkan, custom renderers)
+LimeAgent.addOverlay(window -> overlays);              // native views over a window, in framebuffer pixels, drawn onto its captures
 LimeAgent.addAdapter(adapter);                         // custom UI tree, view size or capture
 LimeAgent.label = object -> ...;                       // a short name for a display object in the tree ("card KH"), or null
 LimeAgent.setStateHooks(snapshot, restore);            // phase 2; stored, unused in phase 1
@@ -124,6 +125,7 @@ The library has no file access beyond its own registry and crash records, runs n
 | `app_info` | Current `info` as JSON, including the app's `extra` fields when available |
 | `list_windows` | The app's open windows: id, title, size, position, main, focus |
 | `screenshot` | One of the app's windows as an image |
+| `record` | `screenshot` again and again, paced to `fps` for `seconds`, each PNG written by the MCP server into `folder` (the app still writes nothing), with `frames.json` |
 | `ui_tree` | The UI as an indented outline, one control per line with its bounds |
 | `click` | Move, press, release at `x, y`; `button`, `double` |
 | `drag` | Move to and press at `fromX, fromY`, `steps` moves (default 10) to `toX, toY`, release there; `button`, `holdMs` |

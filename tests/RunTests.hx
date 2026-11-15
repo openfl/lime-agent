@@ -304,7 +304,7 @@ class RunTests {
 		check(Reflect.fields(rpc("ping").result).length == 0, "ping");
 		check(rpc("no/such/method").error.code == -32601, "unknown method");
 		var names = [for (t in (rpc("tools/list").result.tools : Array<Dynamic>)) t.name];
-		var expected = ["list_apps", "app_info", "app_command", "list_windows", "screenshot", "ui_tree", "click", "drag", "input_sequence", "type", "key", "scroll", "logs",
+		var expected = ["list_apps", "app_info", "app_command", "list_windows", "screenshot", "record", "ui_tree", "click", "drag", "input_sequence", "type", "key", "scroll", "logs",
 			"errors", "audio", "wait_idle"];
 		check(names.join(",") == expected.join(","), "tool list: " + names.join(","));
 		ok("MCP handshake, ping, unknown methods and the tool list");

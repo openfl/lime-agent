@@ -421,6 +421,7 @@ class Agent {
 			requireView(target);
 			var image = readFramebuffer(target);
 			if (image == null) throw new AgentError(503, "unavailable", "This window's renderer cannot be read back; set LimeAgent.capture.");
+			drawOverlays(target, image);
 			result = encode(image, target);
 		} catch (error:AgentError) {
 			failure = error;
@@ -428,6 +429,22 @@ class Agent {
 			failure = new AgentError(500, "internal", Std.string(error));
 		}
 		for (item in pending) failure != null ? fail(item.request, failure) : ok(item.request, result);
+	}
+
+	/** The app's native views over `target` (`LimeAgent.addOverlay`), drawn onto its framebuffer's image. */
+	@:access(limeagent.LimeAgent)
+	static function drawOverlays(target:Window, image:Image):Void {
+		for (read in LimeAgent.overlays) {
+			var views = try read(target) catch (error:Dynamic) {
+				recordError('An overlay for window ${target.id} failed: $error', CallStack.exceptionStack(), false);
+				null;
+			}
+			if (views == null) continue;
+			for (view in views) {
+				if (view == null || view.image == null) continue;
+				image.copyPixels(view.image, new lime.math.Rectangle(0, 0, view.image.width, view.image.height), new lime.math.Vector2(view.x, view.y));
+			}
+		}
 	}
 
 	static function readFramebuffer(target:Window):Null<Image> {

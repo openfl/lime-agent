@@ -27,6 +27,14 @@ class Tools {
 				+ "Dialogs an app opens as windows of their own show here; pass a window's id to the other tools to act on it.", {app: APP}, true),
 			tool("screenshot", "Capture one of the app's windows as a PNG (the main window unless window is given). Coordinates for click, drag and scroll are pixels in this image.",
 				{app: APP, window: WINDOW}, true),
+			tool("record", "Record one of the app's windows into a folder as PNG frames (frame-00000.png on), screenshots taken at up to fps for seconds, "
+				+ "without returning them, and frames.json with each frame's time in milliseconds from the start. For videos: encode the frames with ffmpeg.", {
+				app: APP,
+				window: WINDOW,
+				folder: {type: "string", description: "An absolute folder path; it is created if missing, and frames already in it are overwritten."},
+				seconds: {type: "number", description: "How long to record (default 5, at most 120)."},
+				fps: {type: "integer", description: "Frames a second to aim for (default 30, at most 60). The app's capture speed can hold it lower; the result says what it reached."}
+			}, false, ["folder"]),
 			tool("ui_tree", "The app's UI as an outline, one object per line: its kind, #name, (label), \"text\" and bounds [x,y width x height] in screenshot pixels, "
 				+ "then whether a click there reaches it (no-pointer, covered, or a point to click at when its centre is covered). Later siblings draw on top.",
 				{
@@ -138,6 +146,7 @@ class Tools {
 					{text: Json.stringify(response.result)};
 				case "list_windows": listWindows(args);
 				case "screenshot": screenshot(args);
+				case "record": record(args);
 				case "ui_tree": uiTree(args);
 				case "click":
 					var x = number(args.x, "x"), y = number(args.y, "y");
@@ -341,6 +350,49 @@ class Tools {
 		var window = ~/"window":([0-9]+)/;
 		var from = describe(app.client.entry) + (window.match(rest) ? ', window ${window.matched(1)}' : "");
 		return {image: body.substring(start, end), text: '$size from $from. Click and scroll coordinates use this grid.'};
+	}
+
+	/**
+		Screenshots one after another into `folder`, paced to `fps`: a frame that comes back late starts the next one
+		straight away rather than bunching the ones after it. The app writes nothing; this server writes the files.
+	**/
+	static function record(args:Dynamic):ToolResult {
+		if (!Std.isOfType(args.folder, String) || !haxe.io.Path.isAbsolute(args.folder)) throw "folder must be an absolute path.";
+		var seconds = args.seconds == null ? 5.0 : number(args.seconds, "seconds");
+		if (seconds <= 0 || seconds > 120) throw "seconds must be more than 0 and at most 120.";
+		var fps = args.fps == null ? 30 : Std.int(number(args.fps, "fps"));
+		if (fps < 1 || fps > 60) throw "fps must be from 1 to 60.";
+		var target = target(args), app = target.app;
+		var folder:String = args.folder;
+		sys.FileSystem.createDirectory(folder);
+		var key = '"pngBase64":"';
+		var times:Array<Int> = [], size = "";
+		var start = Sys.time(), next = start;
+		while (Sys.time() - start < seconds) {
+			var wait = next - Sys.time();
+			if (wait > 0) Sys.sleep(wait);
+			var at = Sys.time();
+			var body = app.client.raw("screenshot", target.request, 10);
+			var from = body.indexOf(key);
+			if (from < 0) throw "The app returned no image.";
+			from += key.length;
+			var to = body.indexOf('"', from);
+			if (size == "") {
+				var rest = body.substr(to), width = ~/"width":([0-9]+)/, height = ~/"height":([0-9]+)/;
+				if (width.match(rest) && height.match(rest)) size = '${width.matched(1)}x${height.matched(1)} ';
+			}
+			var name = "frame-" + StringTools.lpad(Std.string(times.length), "0", 5) + ".png";
+			sys.io.File.saveBytes(haxe.io.Path.join([folder, name]), haxe.crypto.Base64.decode(body.substring(from, to)));
+			times.push(Math.round((at - start) * 1000));
+			next = Math.max(next + 1 / fps, Sys.time());
+		}
+		var took = Sys.time() - start;
+		sys.io.File.saveContent(haxe.io.Path.join([folder, "frames.json"]), Json.stringify({fps: fps, times: times}));
+		var reached = Math.round(times.length / took * 10) / 10;
+		return {
+			text: 'Recorded ${times.length} ${size}frames from ${describe(app.client.entry)} into $folder in ${Math.round(took * 10) / 10} s: '
+				+ '$reached frames a second, aiming for $fps. frames.json has each frame\'s time in milliseconds.'
+		};
 	}
 
 	static function uiTree(args:Dynamic):ToolResult {

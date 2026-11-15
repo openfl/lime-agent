@@ -28,6 +28,7 @@ class LimeAgent {
 
 	static var infos:Array<{name:String, read:Void->Dynamic}> = [];
 	static var commands:Map<String, Dynamic->Dynamic> = new Map();
+	static var overlays:Array<Window->Array<Overlay>> = [];
 	static var adapters:Array<Adapter> = [];
 	static var stateHooks:Null<{snapshot:Void->String, restore:String->Void}>;
 
@@ -45,6 +46,15 @@ class LimeAgent {
 	/** Consulted before the built-in adapters. */
 	public static function addAdapter(adapter:Adapter):Void {
 		adapters.push(adapter);
+	}
+
+	/**
+		Native views the app shows over a window's own rendering, such as a web view or a video: `read` gives each one
+		visible in that window as an image and where it sits, in the window's framebuffer pixels. Screenshots and
+		recordings draw them over the framebuffer, since reading it back cannot see them.
+	**/
+	public static function addOverlay(read:Window->Array<Overlay>):Void {
+		overlays.push(read);
 	}
 
 	/** An error the app caught itself but an agent should see. */
@@ -67,3 +77,6 @@ class LimeAgent {
 		#end
 	}
 }
+
+/** A native view's picture and its place over a window, in framebuffer pixels. */
+typedef Overlay = {image:Image, x:Int, y:Int};

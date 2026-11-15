@@ -111,6 +111,7 @@ To see what the MCP server sees, run `haxelib run lime-agent list` in a terminal
 | `app_command` | Run an app command by name with a JSON arguments object. Discover command names in `app_info` under capabilities. |
 | `list_windows` | The app's open windows: id, title, size, position, which is the main one and which has focus |
 | `screenshot` | One of the app's windows as an image |
+| `record` | Screenshots of a window at up to 60 a second for up to 120 s, written into a folder as `frame-00000.png` on with `frames.json` (each frame's time), for making videos; nothing is returned but a summary. The rate it reaches is the app's PNG encoding speed (about 8 a second at 1920 by 1080). |
 | `ui_tree` | The UI as an outline: kind, name, label, text and bounds of each control or game object, and whether a click reaches it |
 | `click` | Click at a point (left, right or middle; double-click) |
 | `drag` | Press at one point, move to another one frame at a time and release there: drag and drop, sliders, selections |
@@ -187,6 +188,7 @@ LimeAgent.addCommand("restart_level", args -> {       // an action agents can ru
 });
 LimeAgent.reportError(error);                         // an error you caught but want the agent to see
 LimeAgent.capture = window -> renderer.capture(window); // for renderers readPixels cannot see (Vulkan); any of the app's windows
+LimeAgent.addOverlay(window -> [{image: webViewImage, x: 320, y: 590}]); // native views over the window (a web view, a video), drawn onto its captures
 LimeAgent.addAdapter(new MyTreeAdapter());            // a UI tree for a custom framework
 LimeAgent.label = object -> object is Card ? (cast object : Card).id : null; // names game objects in ui_tree ("card KH")
 ```
