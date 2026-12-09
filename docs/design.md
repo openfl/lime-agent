@@ -2,12 +2,12 @@
 
 lime-agent lets a coding agent look at, read and drive a running Lime app while you develop it. It has two halves:
 
-- **The library**, compiled into a development build of the app. It serves a loopback endpoint, HTTP and a WebSocket, from the app's own frame loop, using crossbyte.
-- **The MCP server** (`haxelib run lime-agent mcp`), started by Claude Code, Codex or Cursor. It finds running apps through a per-user registry and turns the endpoint into MCP tools.
+- **The library**, compiled into a development build of the app. A native build serves a loopback endpoint, HTTP and a WebSocket, from the app's own frame loop, using crossbyte. A web build cannot listen, so it dials out to the relay instead (section 8).
+- **The MCP server** (`haxelib run lime-agent mcp`), started by Claude Code, Codex or Cursor. It finds running apps through a per-user registry and turns the endpoint into MCP tools. It also runs the **relay**, the loopback listener web builds dial, and finds apps on Android devices and emulators through `adb` (section 9).
 
 Phase 1 changes nothing in an app's code: add the haxelib, launch with `LIME_AGENT=1`. Native builds use libhxcpp, which crossbyte needs (section 7). Phase 2 (a CPPIA hot-reload runtime that may ship with Lime) plugs into the same registry, protocol and tools.
 
-Phase 1 targets native desktop builds through libhxcpp (Windows, macOS, Linux). HTML5 has no listening sockets. HashLink and Neko would need a secure random source and `chmod`, and are left for later.
+Phase 1 targets native desktop builds through libhxcpp (Windows, macOS, Linux), Android builds through libhxcpp (section 9) and HTML5 builds in a browser (section 8). HashLink and Neko would need a secure random source and `chmod`, and are left for later.
 
 ## 1. Opting in
 
@@ -17,7 +17,9 @@ Phase 1 targets native desktop builds through libhxcpp (Windows, macOS, Linux). 
 | `LIME_AGENT=1` in the launch environment | Starts the endpoint. Without it the agent does nothing: no socket, no hooks, no registry entry. `-D lime-agent-autostart` does the same at compile time. |
 | `LIME_AGENT_INPUT=1` (or `-D lime-agent-input`) | Additionally allows input. Without it the app can be watched, not driven. |
 
-Optional: `LIME_AGENT_PORT` and `LIME_AGENT_WS_PORT` (1024 to 65535) and `LIME_AGENT_TOKEN` (24 characters or more) for scripts that want fixed ports and a fixed token. Otherwise the app binds two free ports and makes a 32-byte random token from crossbyte's `SecureRandom`, the system's secure random source.
+Web builds have no environment: they take `-D lime-agent-autostart` and `-D lime-agent-input`, or `lime-agent=1` and `lime-agent-input=1` in the page's query string (section 8). Android apps have no launch environment either: `-D lime-agent-autostart` and `-D lime-agent-input` (section 9).
+
+Optional: `LIME_AGENT_PORT` and `LIME_AGENT_WS_PORT` (1024 to 65535), or `-D lime-agent-port=` and `-D lime-agent-ws-port=` at compile time (the environment wins), and `LIME_AGENT_TOKEN` (24 characters or more) for scripts that want fixed ports and a fixed token. Otherwise the app binds two free ports and makes a 32-byte random token from crossbyte's `SecureRandom`, the system's secure random source.
 
 The init macro adds `@:build` hooks to `lime.app.Application` (attach on construction, record a fatal error around `exec`) and `lime.utils.Log` (copy warnings and errors), and defines `HXCPP_STACK_TRACE` and `HXCPP_STACK_LINE` so release builds keep stacks (`-D lime-agent-no-stack` opts out). No app code changes are needed for the default behaviour.
 
@@ -158,6 +160,52 @@ Phase 2 generalizes Phasor's `ClientHost`: a native host that loads the app as a
 2. **Compiled in unless `-final`.** Adding the haxelib compiles the agent into debug and release builds; `-final` strips it. It still does nothing without `LIME_AGENT=1`. The stricter alternative is debug builds only.
 3. **MCP server as `run.n`**, like Lime's own tools, so `haxelib run lime-agent mcp` works wherever Haxe is installed, with no separate download.
 
-## 8. Status
+## 8. Web builds (HTML5)
+
+A page cannot listen on a socket, so a web build dials out, and the listener lives on the developer's side: the **relay**.
+
+```
+lime-agent mcp ──HTTP + token──► relay: one loopback port per page ──WebSocket──► page (the app, in a browser)
+                                  relay: 127.0.0.1:47811 ◄── the page dials it, proves itself with the web token
+```
+
+**Who listens.** The relay listens on `127.0.0.1:47811` (`LIME_AGENT_RELAY_PORT` to change it). It is a thread of the MCP server, so it runs whenever an agent does; `haxelib run lime-agent relay` runs it alone, for tests and for tools without MCP. Only one process can hold the port: every MCP server tries to bind it when it starts and again every 2 seconds while it does not hold it, so when the server that holds it exits, another takes over and the pages, which redial every 2 seconds, come back. `LIME_AGENT_RELAY=0` keeps an MCP server from listening. The relay is plain Neko (`run.n`) on `sys.net.Socket`, one thread with `select`, and serves nothing else: no files, no other paths.
+
+**Turning it on.** As on native, the haxelib compiles the agent into every build except `-final` (and `-D lime-agent-disable`). It does nothing until asked: `-D lime-agent-autostart`, or `lime-agent=1` in the page's query string (`index.html?lime-agent=1`). Input needs `-D lime-agent-input` or `lime-agent-input=1`. The page dials `ws://127.0.0.1:<port>/lime-agent/v1/page`, with the port from `-D lime-agent-relay-port=`, else `lime-agent-relay=` in the query, else 47811; the host is always `127.0.0.1`. While it is not connected it redials every 2 seconds, quietly.
+
+**Proving itself: the web token.** A page has no registry to read and no environment, so the secret is compiled in. Each user has one web token, 32 random bytes in hex, in a file beside the registry: `%LOCALAPPDATA%\lime-agent\web-token` on Windows, `~/Library/Application Support/lime-agent/web-token` on macOS, `$XDG_STATE_HOME/lime-agent/web-token` (else `~/.local/state/lime-agent/web-token`) on Linux, `0600` in a `0700` directory there. `LIME_AGENT_REGISTRY` does not move it, so a test registry still meets the builds the developer made. Whichever needs it first makes it, the build or the relay, from the system's random source: `/dev/urandom` on macOS and Linux and, on Windows, `RandomNumberGenerator` through PowerShell, since neither Neko nor the Haxe macro interpreter has one of its own. The init macro reads it into web builds only (never native ones), and the relay reads it again for every page, so deleting the file and rebuilding retires the old token. A web build made without `-final` therefore carries the token: it is a development build and should not be published. Even if one is, the token alone is not enough (next paragraph).
+
+**Keeping other pages out.** The relay's port is a WebSocket a browser can reach, so its checks are the reverse of the app endpoint's, which refuses every `Origin`:
+
+- The upgrade needs `Host` `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding), the path `/lime-agent/v1/page`, and an `Origin` that is loopback: `http://` or `https://` with `localhost`, `127.0.0.1` or `[::1]`, any port. A browser always sends the page's true `Origin` on a WebSocket upgrade and a page cannot change it, so a site on the internet, or one that rebinds its name to 127.0.0.1, is refused at the upgrade with 403. No `Origin` at all is refused too: only pages dial the relay. `LIME_AGENT_WEB_ORIGINS` (exact origins, separated by spaces or commas) adds others, for a dev server on a LAN name.
+- Within 5 seconds the page's first message must be `{"op": "hello", "token": "<web token>", "protocol": 1, "app": {...}}`. The token is compared in constant time. Anything else closes the connection (1008) and nothing is registered. At most 8 pages, messages from a page up to 64 MB (a screenshot), the upgrade within 5 seconds and 8 KB.
+
+So a page must come from this machine and carry the token, and only a page can be registered: a foreign site cannot pose as an app to feed an agent what it likes.
+
+**How the page appears in the registry.** For a page that said hello, the relay opens a second loopback port just for it (the page's *app port*), makes a token for it from a seed it drew from the system's random source when it started, and writes `<id>.json` as an app would, `id` being `web-<relay pid>-<n>`: `{protocol, id, platform: "html5", pid: 0, name, title, port, token, started, capabilities, lime, frameworks, url, relay}`, with no `wsPort`. It holds `<id>.lock` open for the page, as an app holds its own, so a reader on Windows knows the entry is dead when the relay's process is. When the page's socket closes (the tab closed or reloaded) or the relay stops, it deletes both. A reloaded page is a new entry.
+
+**The app port** gets exactly the checks of a native app's HTTP endpoint (section 2): no `Origin`, a loopback `Host` with this port, the bearer token, a JSON content type, POST, 64 KB bodies, 4 connections, 5 seconds for the request. The relay sends each request to the page as the WebSocket protocol's call message, `{"id": <n>, "op": "<op>", "args": {...}}`, and the page answers as a native app answers over its WebSocket, `{"id", "status", "result"}` or `{"id", "status", "error"}`, which the relay returns as the HTTP response. So the MCP server talks to a page exactly as to a native app, with the same `AppClient`, the same ops and the same tools. A page that closes while a call waits answers it 503 `unavailable`.
+
+**What the page serves.** The same ops, from the same `Agent`: `info`, `windows` (one), `screenshot` (the canvas, copied with `drawImage` from the lowest-priority `onRender` listener, before the browser composites, so WebGL needs no `preserveDrawingBuffer`; a canvas-2D window the same way), `tree` (the same adapters), `input` (the same Lime window events, plus touch), `logs`, `errors` (also the page's `error` and `unhandledrejection` events), `wait_idle`, `command` and `audio`. Audio lists every `AudioSource` with its state; the browser decodes sound itself, so a source whose buffer holds no samples is listed with `unmeasured`.
+
+Not on the web: the WebSocket `subscribe` op (the relay does not pass pushed events on), crash records (an uncaught error in a frame does not end a page; it is in `errors`), a pid (`info.app.pid` is 0, and tools name the page by its `id`). Browsers stop `requestAnimationFrame` in a hidden tab, so a page in a background tab answers `info`, `logs` and `errors` but not `screenshot`, `input` or `wait_idle`: keep its tab visible, or use a headless browser, as the tests do.
+
+## 9. Android
+
+The native endpoint runs as it is inside an Android app (libhxcpp, crossbyte). What Android adds:
+
+**Turning it on.** An app on a device has no launch environment, so `-D lime-agent-autostart` and `-D lime-agent-input` turn the agent and input on, and `-D lime-agent-port=` and `-D lime-agent-ws-port=` fix its ports. The endpoint binds `127.0.0.1` on the device, which other apps on the device can reach, as other processes on a PC can: the token is what stops them.
+
+**Registry.** The app writes its entry in its own storage, `<applicationStorageDirectory>/lime-agent/apps/<pid>.json`, which only the app (and `run-as` for a debuggable build) can read.
+
+**Finding it from the PC.** The MCP server looks for `adb` (`$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, Lime's `ANDROID_SDK` in `~/.lime/config.xml`, then `PATH`) and, when it finds one, asks each device that is online (only `$ANDROID_SERIAL` when it is set) for its lime-agent apps, in one `adb shell` per device: for each third-party package, `run-as <package> cat files/lime-agent/apps/*.json`. `run-as` works only for a debuggable build, which a development build is (`lime test android -debug`). For each entry it forwards both ports with `adb forward tcp:<local> tcp:<device port>`, the same port number on the PC when it is free, and lists the app with `platform: "android"`, the device's serial and the device's pid. Nothing is written into the PC's registry: every MCP server finds the apps itself, at most every 5 seconds, and `list_apps` always looks again. `LIME_AGENT_ANDROID=0` turns this off.
+
+**Host.** A forwarded request arrives at the app as the PC sent it. The MCP server sends `Host: 127.0.0.1:<device port>`, the port the app listens on, so the app's check stays as tight as on a PC and nothing in the app changes. A tool of your own that uses a forwarded WebSocket port does the same.
+
+**Touch.** `input` takes `touch_start`, `touch_move` and `touch_end` events with `x`, `y` in screenshot pixels and an optional finger `id` (0 to 9, default 0), dispatched through Lime's `Touch.onStart`, `onMove` and `onEnd` with the position as a fraction of the window, as Lime reports a real finger. They work on every platform, so touch handling can be tested on a PC too. `click` and `drag` take `touch: true` to use a finger instead of the mouse.
+
+**Screenshots.** Lime's `readPixels` reads the window's default framebuffer with `glReadPixels(GL_RGBA)`, which GLES allows, so the native path serves Android unchanged.
+
+## 10. Status
 
 Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime), `samples/feathers` (OpenFL and Feathers UI, with a dialog in a window of its own) and `samples/graphaxe` (a Graphaxe scene of cards to drag) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.
