@@ -14,6 +14,8 @@ class Graphaxe {
 		.source("src")
 		.library(LibrarySpec.haxelib("lime-agent"))
 		.identity("LimeAgentGraphaxe", "Lime Agent Graphaxe Sample")
+		// Android needs a dotted application id.
+		.packageName("org.limeagent.graphaxe")
 		// A 450 Hz sine at half scale, 0.2 s long, for the audio tests
 		.asset(AssetRule.copy("assets", "assets"))
 		.window(function(window) {
