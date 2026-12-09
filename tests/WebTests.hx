@@ -139,12 +139,16 @@ class WebTests {
 		var dragged = mcp.tool("drag", {app: entry.id, fromX: 320, fromY: 260, toX: 420, toY: 300, steps: 5});
 		check(!dragged.isError && (RunTests.extra(entry).drag : Array<String>).length == 7, "drag, one event a frame: " + Json.stringify(RunTests.extra(entry).drag));
 		check(~/Chip #chip \[400,280 40x40\]/.match(mcp.tool("ui_tree", app).text), "the chip where it was dropped");
+		check(!mcp.tool("input_sequence", {app: entry.id, events: [{type: "touch_start", x: 100, y: 300, id: 1}, {type: "touch_move", x: 150, y: 310, id: 1},
+			{type: "touch_end", x: 150, y: 310, id: 1}]}).isError, "touch events");
+		var touches:Array<String> = RunTests.extra(entry).touches;
+		check(touches.join("; ") == "start 1 100,300; move 1 150,310; end 1 150,310", "the page's touch handlers saw each finger event: " + touches.join("; "));
 		var logs = mcp.tool("logs", app).text;
 		check(logs.indexOf("[trace] clicked 1") >= 0 && logs.indexOf("dialing the relay") >= 0, "logs: " + logs);
 		var reset = mcp.tool("app_command", {app: entry.id, name: "reset"});
 		check(!reset.isError && Json.parse(reset.text).clicks == 0, "app_command: " + reset.text);
 		check(mcp.tool("audio", app).text.indexOf("Nothing is playing") >= 0, "audio");
-		RunTests.ok("list_apps, screenshot, ui_tree, click, type, key, scroll, drag, logs, app_command and audio drive the page through MCP");
+		RunTests.ok("list_apps, screenshot, ui_tree, click, type, key, scroll, drag, touch, logs, app_command and audio drive the page through MCP");
 
 		mcp.tool("key", {app: entry.id, key: "f3"}); // sensitive for 1.5 s
 		var blocked = mcp.tool("screenshot", app);

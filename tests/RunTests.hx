@@ -54,6 +54,7 @@ class RunTests {
 			if (FileSystem.exists(graphaxeExe)) graphaxe();
 			else Sys.println("skip Graphaxe sample (not built: samples/graphaxe)");
 			WebTests.run(root, registry);
+			AndroidTests.run(root);
 		} catch (error:Dynamic) {
 			failures++;
 			Sys.println("FAIL " + error + "\n" + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));

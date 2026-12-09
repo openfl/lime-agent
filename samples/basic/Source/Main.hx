@@ -9,6 +9,7 @@ import lime.ui.KeyCode;
 import lime.ui.KeyModifier;
 import lime.ui.MouseButton;
 import lime.ui.MouseWheelMode;
+import lime.ui.Touch;
 #if lime_agent
 import limeagent.Adapter;
 import limeagent.LimeAgent;
@@ -34,6 +35,8 @@ class Main extends Application {
 	public var chipY = 240.0;
 	/** The pointer events of the last drag of the chip, in order: "down x,y", "move x,y"..., "up x,y". */
 	public var drag:Array<String> = [];
+	/** Each finger event, in window coordinates: "start 0 x,y", "move 0 x,y", "end 0 x,y". */
+	public var touches:Array<String> = [];
 
 	var dragging = false;
 	var grabX = 0.0;
@@ -57,6 +60,7 @@ class Main extends Application {
 		LimeAgent.addInfo("wheel", () -> wheel);
 		LimeAgent.addInfo("chip", () -> {x: chipX, y: chipY});
 		LimeAgent.addInfo("drag", () -> drag);
+		LimeAgent.addInfo("touches", () -> touches);
 		LimeAgent.addCommand("reset", _ -> {
 			clicks = 0;
 			typed = "";
@@ -126,6 +130,23 @@ class Main extends Application {
 		chipX = x - grabX;
 		chipY = y - grabY;
 		drag.push('up ${Math.round(x)},${Math.round(y)}');
+	}
+
+	override public function onTouchStart(touch:Touch):Void {
+		touches.push(describeTouch("start", touch));
+	}
+
+	override public function onTouchMove(touch:Touch):Void {
+		touches.push(describeTouch("move", touch));
+	}
+
+	override public function onTouchEnd(touch:Touch):Void {
+		touches.push(describeTouch("end", touch));
+	}
+
+	/** Lime gives a finger's position as a fraction of the window. */
+	function describeTouch(kind:String, touch:Touch):String {
+		return '$kind ${touch.id} ${Math.round(touch.x * window.width)},${Math.round(touch.y * window.height)}';
 	}
 
 	override public function onMouseWheel(deltaX:Float, deltaY:Float, deltaMode:MouseWheelMode):Void {
