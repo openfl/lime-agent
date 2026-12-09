@@ -111,9 +111,15 @@ class Main extends Sprite {
 	var grabX = 0.0;
 	var grabY = 0.0;
 
+	/**
+		Every pointer on the card, not the first: a mouse left hovering over a card is one of them, and a finger that
+		drags the card under it would otherwise go unheard.
+	**/
 	function drag(card:Card, event:PointerEvent):Void {
-		var pointer = event.getPointer(card);
-		if (pointer == null) return;
+		for (pointer in event.getPointers(card)) dragWith(card, pointer);
+	}
+
+	function dragWith(card:Card, pointer:gx.events.Pointer):Void {
 		switch pointer.phase {
 			case PointerPhase.BEGAN:
 				grabX = pointer.globalX - card.x;
