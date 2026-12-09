@@ -11,7 +11,8 @@ typedef LiveApp = {client:AppClient, info:Dynamic};
 
 /** The MCP tools. Each maps to one or two endpoint calls and answers in short plain text. */
 class Tools {
-	static var APP = {type: "string", description: "The app's pid or part of its name. Optional when exactly one app is running."};
+	static var APP = {type: "string", description: "The app's pid, its id (a web page's or an Android app's, from list_apps) or part of its name. Optional when exactly one app is running."};
+	static var TOUCH = {type: "boolean", description: "Use a finger (touch events) instead of the mouse, as on a phone."};
 	static var WINDOW = {type: "string", description: "A window id from list_windows, or part of its title. Optional: the app's main window when left out."};
 
 	public static function definitions():Array<Dynamic> {
@@ -49,7 +50,8 @@ class Tools {
 				x: {type: "number"},
 				y: {type: "number"},
 				button: {type: "string", "enum": ["left", "right", "middle"]},
-				double: {type: "boolean", description: "Double-click."}
+				double: {type: "boolean", description: "Double-click."},
+				touch: TOUCH
 			}, false, ["x", "y"]),
 			tool("drag", "Press at one point, move to another and release there, through the app's own mouse events: drag and drop, sliders, selections. "
 				+ "Coordinates are screenshot pixels. Moves go one per frame, so the app sees the motion.", {
@@ -61,7 +63,8 @@ class Tools {
 				toY: {type: "number"},
 				button: {type: "string", "enum": ["left", "right", "middle"]},
 				steps: {type: "integer", description: "Moves from the start to the end (default 10, at most 100)."},
-				holdMs: {type: "integer", description: "Hold the button at the start this long before moving, for apps that wait for a long press (default 0, at most 10000)."}
+				holdMs: {type: "integer", description: "Hold the button at the start this long before moving, for apps that wait for a long press (default 0, at most 10000)."},
+				touch: TOUCH
 			}, false, ["fromX", "fromY", "toX", "toY"]),
 			tool("input_sequence", "Replay 1 to 200 events through the window's own Lime events, one per frame. "
 				+ "Use screenshot pixels for pointer events. To inspect a held gesture, send the down and moves first, then send the up in a later call.", {
@@ -72,15 +75,16 @@ class Tools {
 					required: ["type"],
 					additionalProperties: false,
 					properties: {
-						type: {type: "string", "enum": ["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"]},
-						x: {type: "number", description: "Required for mouse events. For wheel events, x and y are optional as a pair."},
+						type: {type: "string", "enum": ["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text", "touch_start", "touch_move", "touch_end"]},
+						x: {type: "number", description: "Required for mouse and touch events. For wheel events, x and y are optional as a pair."},
 						y: {type: "number"},
 						button: {type: "string", "enum": ["left", "right", "middle"]},
 						dx: {type: "number", description: "Horizontal wheel steps."},
 						dy: {type: "number", description: "Vertical wheel steps."},
 						key: {type: "string", description: "Required for key_down and key_up. Use the same key names as the key tool."},
 						modifiers: {type: "array", items: {type: "string", "enum": ["ctrl", "shift", "alt", "meta"]}},
-						text: {type: "string", description: "Required for a text event."}
+						text: {type: "string", description: "Required for a text event."},
+							id: {type: "integer", description: "Which finger, for touch events: 0 (default) to 9."}
 					}
 				}}
 			}, false, ["events"]),
@@ -151,11 +155,13 @@ class Tools {
 				case "click":
 					var x = number(args.x, "x"), y = number(args.y, "y");
 					var button = args.button == null ? "left" : args.button;
-					var press:Array<Dynamic> = [{type: "mouse_down", x: x, y: y, button: button}, {type: "mouse_up", x: x, y: y, button: button}];
+					var touch = args.touch == true;
+					var press:Array<Dynamic> = touch ? [{type: "touch_start", x: x, y: y}, {type: "touch_end", x: x, y: y}]
+						: [{type: "mouse_down", x: x, y: y, button: button}, {type: "mouse_up", x: x, y: y, button: button}];
 					var move:Dynamic = {type: "mouse_move", x: x, y: y};
-					var events:Array<Dynamic> = [move].concat(press);
+					var events:Array<Dynamic> = touch ? press : [move].concat(press);
 					if (args.double == true) events = events.concat(press);
-					input(args, events, '${args.double == true ? "Double-clicked" : "Clicked"} $button at $x,$y.');
+					input(args, events, touch ? '${args.double == true ? "Double-tapped" : "Tapped"} at $x,$y.' : '${args.double == true ? "Double-clicked" : "Clicked"} $button at $x,$y.');
 				case "drag": drag(args);
 				case "input_sequence":
 					if (!Std.isOfType(args.events, Array)) throw "events must be an array.";
@@ -200,12 +206,14 @@ class Tools {
 	// Apps
 
 	/** Every registered app that answers; entries whose app is gone are removed. */
-	public static function liveApps():Array<LiveApp> {
-		var items = [];
+	public static function liveApps(fresh = true):Array<LiveApp> {
+		var items:Array<{path:Null<String>, entry:Dynamic}> = [];
 		for (item in Registry.entries()) {
 			if (Registry.ended(item.path) == true) Registry.prune(item.path);
 			else items.push(item);
 		}
+		// Apps on Android devices, found through adb and forwarded; they are in no registry here.
+		for (entry in Android.apps(fresh)) items.push({path: null, entry: entry});
 		// Asked all at once: on Windows a refused loopback connection takes about two seconds, and a stuck app three.
 		var answers = new sys.thread.Deque<{index:Int, info:Dynamic, error:Dynamic}>();
 		for (i in 0...items.length) probe(i, new AppClient(items[i].entry), answers);
@@ -218,7 +226,11 @@ class Tools {
 		for (i in 0...items.length) {
 			var client = new AppClient(items[i].entry), error:Dynamic = outcomes[i].error;
 			if (error == null) result.push({client: client, info: outcomes[i].info});
-			else if (Std.isOfType(error, Unreachable)) {
+			else if (items[i].path == null) {
+				// An Android app whose entry outlived it (killed, not closed): its forward leads nowhere.
+				if (Std.isOfType(error, AppError) || (error : Unreachable).refused) Android.unforward(items[i].entry);
+				else result.push({client: client, info: null});
+			} else if (Std.isOfType(error, Unreachable)) {
 				if ((error : Unreachable).refused) Registry.prune(items[i].path);
 				else result.push({client: client, info: null});
 			} else if (Std.isOfType(error, AppError) && (error : AppError).status == 403) {
@@ -238,10 +250,11 @@ class Tools {
 	}
 
 	static function resolve(selector:Dynamic):LiveApp {
-		var apps = liveApps();
+		var apps = liveApps(false);
 		if (selector != null) {
 			var wanted = Std.string(selector).toLowerCase();
-			apps = apps.filter(app -> Std.string(app.client.entry.pid) == wanted || Std.string(app.client.entry.name).toLowerCase().indexOf(wanted) >= 0
+			apps = apps.filter(app -> Std.string(app.client.entry.pid) == wanted || Std.string(app.client.entry.id).toLowerCase() == wanted
+				|| Std.string(app.client.entry.name).toLowerCase().indexOf(wanted) >= 0
 				|| Std.string(app.client.entry.title).toLowerCase().indexOf(wanted) >= 0);
 		}
 		if (apps.length == 1) {
@@ -257,8 +270,13 @@ class Tools {
 		throw "Several apps are running; pass app as one of: " + [for (app in apps) describe(app.client.entry)].join("; ");
 	}
 
+	/** How tools name an app: a native one by its pid, a web page by its id, an Android app by its device and pid. */
 	static function describe(entry:Dynamic):String {
-		return 'pid ${entry.pid} "${entry.name}"';
+		return switch entry.platform {
+			case "html5": 'page ${entry.id} "${entry.name}"';
+			case "android": 'android ${entry.device} pid ${entry.pid} "${entry.name}"';
+			default: 'pid ${entry.pid} "${entry.name}"';
+		}
 	}
 
 	static function recentCrash(selector:Dynamic):Dynamic {
@@ -287,11 +305,14 @@ class Tools {
 			line += ', Lime ${info.lime}' + (frameworks.length > 0 ? ", " + frameworks.join(", ") : "");
 			if (info.windows != null && info.windows > 1) line += ', ${info.windows} windows';
 			if (info.lastError > 0) line += ', ${info.lastError} error(s) so far';
+			if (entry.platform == "html5" && entry.url != null && entry.url != "") line += ', web page ${entry.url}';
+			if (entry.platform == "android") line += ', package ${entry.packageName}';
 			var commands = (info.capabilities : Array<String>).filter(c -> StringTools.startsWith(c, "command:"));
 			if (commands.length > 0) line += ", app commands: " + commands.map(c -> c.substr(8)).join(", ");
 			lines.push(line);
 		}
-		if (lines.length == 0) lines.push("No Lime app with lime-agent is running. Launch one with LIME_AGENT=1 (and LIME_AGENT_INPUT=1 to allow input).");
+		if (lines.length == 0) lines.push("No Lime app with lime-agent is running. Launch one with LIME_AGENT=1 (and LIME_AGENT_INPUT=1 to allow input); "
+			+ "open a web build with ?lime-agent=1 (&lime-agent-input=1); build an Android app with -D lime-agent-autostart (-D lime-agent-input) and -debug.");
 		var crashes = Registry.crashes().slice(0, 3);
 		if (crashes.length > 0) {
 			lines.push("Recent crashes:");
@@ -434,10 +455,12 @@ class Tools {
 		var fromX = number(args.fromX, "fromX"), fromY = number(args.fromY, "fromY"), toX = number(args.toX, "toX"), toY = number(args.toY, "toY");
 		var button = args.button == null ? "left" : args.button;
 		var steps = whole(args.steps, "steps", 10, 1, 100), hold = whole(args.holdMs, "holdMs", 0, 0, 10000);
-		var press:Array<Dynamic> = [{type: "mouse_move", x: fromX, y: fromY}, {type: "mouse_down", x: fromX, y: fromY, button: button}];
-		var moves:Array<Dynamic> = [for (i in 1...steps + 1) {type: "mouse_move", x: fromX + (toX - fromX) * i / steps, y: fromY + (toY - fromY) * i / steps}];
-		moves.push({type: "mouse_up", x: toX, y: toY, button: button});
-		var done = 'Dragged $button from $fromX,$fromY to $toX,$toY in $steps moves.';
+		var touch = args.touch == true;
+		var press:Array<Dynamic> = touch ? [{type: "touch_start", x: fromX, y: fromY}]
+			: [{type: "mouse_move", x: fromX, y: fromY}, {type: "mouse_down", x: fromX, y: fromY, button: button}];
+		var moves:Array<Dynamic> = [for (i in 1...steps + 1) {type: touch ? "touch_move" : "mouse_move", x: fromX + (toX - fromX) * i / steps, y: fromY + (toY - fromY) * i / steps}];
+		moves.push(touch ? {type: "touch_end", x: toX, y: toY} : {type: "mouse_up", x: toX, y: toY, button: button});
+		var done = touch ? 'Dragged a finger from $fromX,$fromY to $toX,$toY in $steps moves.' : 'Dragged $button from $fromX,$fromY to $toX,$toY in $steps moves.';
 		if (hold == 0) return input(args, press.concat(moves), done);
 		// Held across two batches: the app sees the press, then nothing for holdMs, then the moves.
 		var target = target(args), app = target.app, request = target.request;

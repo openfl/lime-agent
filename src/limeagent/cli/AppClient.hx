@@ -53,7 +53,9 @@ class AppClient {
 	public function raw(op:String, ?args:Dynamic, timeoutSeconds = 10.0):String {
 		var port:Int = entry.port;
 		var body = Bytes.ofString(Json.stringify(args == null ? {} : args));
-		var head = 'POST /lime-agent/v1/$op HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${entry.token}\r\n'
+		// A forwarded app (Android) is asked for the port it listens on, which its Host check expects.
+		var hostPort:Int = entry.devicePort != null ? entry.devicePort : port;
+		var head = 'POST /lime-agent/v1/$op HTTP/1.1\r\nHost: 127.0.0.1:$hostPort\r\nAuthorization: Bearer ${entry.token}\r\n'
 			+ 'Content-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n';
 		var socket = new Socket();
 		var response:Bytes;
@@ -77,7 +79,9 @@ class AppClient {
 		}
 		var text = response.toString();
 		var end = text.indexOf("\r\n\r\n");
-		if (end < 0) throw new Unreachable("The app closed the connection without answering; it may have crashed. Call errors for its crash record.", false);
+		// Through adb forward, a port nothing listens on on the device accepts and closes at once: the app is gone.
+		if (end < 0) throw new Unreachable("The app closed the connection without answering; it may have crashed. Call errors for its crash record.",
+			response.length == 0 && entry.platform == "android");
 		var status = Std.parseInt(text.substring(9, 12));
 		var content = text.substr(end + 4);
 		if (status != 200) {

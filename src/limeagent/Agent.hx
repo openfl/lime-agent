@@ -69,6 +69,8 @@ class Agent {
 	**/
 	static var inputTimer:Null<haxe.Timer>;
 	static var inputInterval:Null<Int>;
+	/** The frame the last input event went out in. */
+	static var sentFrame = -1;
 	static var waiters:Array<{request:Request, deadline:Float, quiet:Int, idleFrom:Int, started:Float, window:Null<Window>, closed:Null<Dynamic>}> = [];
 	/** Every window the app has opened, by id, with its last known title, so a closed one is named as closed. */
 	static var seen = new Map<Int, String>();
@@ -665,6 +667,9 @@ class Agent {
 				fail(batch.request, new AgentError(423, "sensitive", "The app became sensitive; the remaining input was not sent."));
 				return;
 			}
+			// One event a frame. Lime's own timers run once a frame; the browser's run several times between two.
+			if (frame == sentFrame) return;
+			sentFrame = frame;
 			var event = batch.events[batch.next++];
 			if (batch.next == batch.events.length) batch.settle = frame + 2;
 			send(event, batch.window);
