@@ -146,7 +146,7 @@ class Tools {
 					if (!Std.isOfType(args.name, String) || StringTools.trim(args.name) == "") throw "name must be a command name.";
 					var commandArgs = args.args == null ? {} : args.args;
 					if (Type.typeof(commandArgs) != TObject) throw "args must be an object.";
-					var response = resolve(args.app).client.call("command", {name: args.name, args: commandArgs});
+					var response = commandClient(args.app).call("command", {name: args.name, args: commandArgs});
 					{text: Json.stringify(response.result)};
 				case "list_windows": listWindows(args);
 				case "screenshot": screenshot(args);
@@ -247,6 +247,26 @@ class Tools {
 			try info = client.call("info", null, 3) catch (caught:Dynamic) error = caught;
 			answers.add({index: index, info: info, error: error});
 		});
+	}
+
+	static function commandClient(selector:Dynamic):AppClient {
+		var pid = Std.string(selector);
+		if (~/^[1-9][0-9]*$/.match(pid)) {
+			var match:Null<AppClient> = null;
+			for (item in Registry.entries()) {
+				if (Std.string(item.entry.pid) != pid) continue;
+				if (Registry.ended(item.path) == true) {
+					Registry.prune(item.path);
+					continue;
+				}
+				if (match != null) return resolve(selector).client;
+				match = new AppClient(item.entry);
+			}
+			// The registered command endpoint already checks authorization and input permissions.
+			// A known PID can go directly there without spawning an info probe first.
+			if (match != null) return match;
+		}
+		return resolve(selector).client;
 	}
 
 	static function resolve(selector:Dynamic):LiveApp {

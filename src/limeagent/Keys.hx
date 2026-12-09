@@ -23,6 +23,7 @@ class Keys {
 			case "delete", "del": KeyCode.DELETE;
 			case "insert": KeyCode.INSERT;
 			case "space": KeyCode.SPACE;
+			case "capslock", "caps_lock": KeyCode.CAPS_LOCK;
 			case "left": KeyCode.LEFT;
 			case "right": KeyCode.RIGHT;
 			case "up": KeyCode.UP;

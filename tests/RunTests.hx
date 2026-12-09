@@ -403,8 +403,11 @@ class RunTests {
 		check(refused.isError && refused.text.indexOf("LIME_AGENT_INPUT=1") >= 0, "input refusal explains how to enable it");
 		var noDrag = tool("drag", {app: Std.string(second.entry.pid), fromX: 10, fromY: 10, toX: 20, toY: 20});
 		check(noDrag.isError && noDrag.text.indexOf("LIME_AGENT_INPUT=1") >= 0, "drag needs input enabled");
+		var addressed = tool("app_command", {app: Std.string(first.entry.pid), name: "reset"});
+		check(!addressed.isError && Json.parse(addressed.text).clicks == 0, "app command targets the requested PID with multiple apps");
 		var noCommand = tool("app_command", {app: Std.string(second.entry.pid), name: "reset"});
 		check(noCommand.isError && noCommand.text.indexOf("LIME_AGENT_INPUT=1") >= 0, "app_command needs input enabled");
+		check(tool("app_command", {app: "999999999", name: "reset"}).isError, "a missing PID cannot run a command elsewhere");
 		close(second);
 		ok("with two apps, tools ask which one; pids select; input refusals say how to enable input");
 
