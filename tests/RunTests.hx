@@ -41,6 +41,9 @@ class RunTests {
 		registry = Path.join([Sys.getEnv(Sys.systemName() == "Windows" ? "TEMP" : "TMPDIR") ?? "/tmp", "lime-agent-test-" + Std.random(0x7FFFFFFF)]);
 		FileSystem.createDirectory(registry);
 		Sys.putEnv("LIME_AGENT_REGISTRY", registry);
+		// MCP servers started here leave the relay's port and Android devices alone; the web and Android tests ask for them.
+		Sys.putEnv("LIME_AGENT_RELAY", "0");
+		Sys.putEnv("LIME_AGENT_ANDROID", "0");
 		try {
 			endpoint();
 			webSocket();
@@ -50,6 +53,7 @@ class RunTests {
 			else Sys.println("skip Feathers UI sample (not built: samples/feathers)");
 			if (FileSystem.exists(graphaxeExe)) graphaxe();
 			else Sys.println("skip Graphaxe sample (not built: samples/graphaxe)");
+			WebTests.run(root, registry);
 		} catch (error:Dynamic) {
 			failures++;
 			Sys.println("FAIL " + error + "\n" + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));
@@ -871,10 +875,15 @@ class WebSocketClient {
 	var id = 0;
 	var queue:Array<Dynamic> = [];
 
-	public function new(entry:Dynamic) {
-		var opened = open(entry, [], "/lime-agent/v1");
+	public function new(entry:Dynamic, ?headers:Map<String, String>, path = "/lime-agent/v1") {
+		var opened = open(entry, headers == null ? [] : headers, path);
 		if (opened.status != 101) throw 'WebSocket upgrade answered ${opened.status}.';
 		socket = opened.socket;
+	}
+
+	/** A client upgraded with these headers on this path, as a page dials the relay. */
+	public static function connect(entry:Dynamic, headers:Map<String, String>, path:String):WebSocketClient {
+		return new WebSocketClient(entry, headers, path);
 	}
 
 	/** The status an upgrade with these headers gets. */
@@ -979,7 +988,7 @@ class WebSocketClient {
 			}
 			var payload = socket.input.read(length);
 			switch first & 0x0F {
-				case 0x8: throw "The app closed the WebSocket.";
+				case 0x8: throw "The app closed the WebSocket" + (payload.length >= 2 ? ' (${payload.get(0) << 8 | payload.get(1)})' : "") + ".";
 				case 0x9: frame(0xA, payload);
 				case 0xA:
 				case 0x2: throw "The app sent a binary message.";

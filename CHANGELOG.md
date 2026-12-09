@@ -4,6 +4,22 @@
 
 ### Added
 
+- Web builds. A page cannot listen, so it dials the relay, a loopback WebSocket listener the MCP server runs on
+  `127.0.0.1:47811` (`haxelib run lime-agent relay` runs it alone). The relay takes a page only from a loopback origin,
+  with a loopback `Host`, carrying the per-user web token that the init macro compiles into web builds; it then opens a
+  loopback port for the page, writes its registry entry (`platform: "html5"`, an `id` instead of a pid) and passes each
+  request on that port to the page as a call, so every op and tool works on a page as on a native app: the screenshot
+  is the WebGL canvas, input goes through the same Lime window events, and errors the page throws are listed. Turn it
+  on with `?lime-agent=1` (`&lime-agent-input=1`) in the page's address or `-D lime-agent-autostart`. Native apps are
+  unchanged. See docs/design.md, section 8.
+- Android. An app built with `-D lime-agent-autostart` (and `-D lime-agent-input`) keeps its registry entry in its own
+  storage; the MCP server finds debuggable apps on every device through `adb shell run-as`, forwards their ports with
+  `adb forward` and asks them with `Host` set to the port they listen on. `-D lime-agent-port` and
+  `-D lime-agent-ws-port` fix the ports at compile time. See docs/design.md, section 9.
+- Touch. `input` takes `touch_start`, `touch_move` and `touch_end` (with a finger `id`), sent through Lime's `Touch`
+  signals on every platform; `click` and `drag` take `touch: true`.
+- Tools name a web page by its id and an Android app by its device and pid, and `app` selects either by its id.
+
 - Agents can hear. An `audio` op and MCP tool list what an app is playing: each sound with its name or asset path when
   known, whether it plays or is paused, position and length, loops, gain, pitch, Graphaxe group and volume, and its
   level now, RMS and peak (linear and dBFS) from its decoded samples at the play cursor times its gain, plus the mixed
@@ -20,6 +36,8 @@
 
 ### Fixed
 
+- Input goes out at most one event a frame wherever the timer that sends it runs more often than the frame loop, as the
+  browser's does.
 - A tool call could wait forever on an app that started its answer and then sent a little at a time without
   finishing, as a stalling frame loop writing a large `logs` answer can: the socket timeout restarted with every byte.
   Each call now gives up when its own timeout runs out, and says the app did not answer.

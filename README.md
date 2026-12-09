@@ -62,6 +62,30 @@ $env:LIME_AGENT = '1'; $env:LIME_AGENT_INPUT = '1'; lime test windows
 
 `LIME_AGENT=1` lets agents look and listen (screenshot, UI tree, logs, errors, audio). `LIME_AGENT_INPUT=1` also lets them click, drag, type, press keys and scroll; leave it out when you only want the agent to watch. On start the app prints a line like `[lime-agent listening on 127.0.0.1:50916 (WebSocket 50917), input on]`.
 
+### Web builds (HTML5)
+
+A page cannot listen on a socket, so a web build dials out to the **relay**, a loopback listener that the MCP server runs on `127.0.0.1:47811`. Open the page with the agent turned on in its address:
+
+```
+http://localhost:3000/index.html?lime-agent=1&lime-agent-input=1
+```
+
+or build with `-D lime-agent-autostart` (and `-D lime-agent-input`). The page proves itself with a per-user web token that the build reads from `%LOCALAPPDATA%\lime-agent\web-token` (`~/Library/Application Support/lime-agent/web-token` on macOS, `~/.local/state/lime-agent/web-token` on Linux); the first build or relay to need it makes it. The relay registers the page, and every tool works on it as on a native app. `list_apps` names it by an id, `page web-1a2b3c4d "My Game"`. The page redials every 2 seconds, so it finds the relay whichever starts first.
+
+Without an agent running, `haxelib run lime-agent relay` runs the relay alone. `LIME_AGENT_RELAY_PORT` moves it (give the page `lime-agent-relay=<port>` or build with `-D lime-agent-relay-port=<port>`), `LIME_AGENT_RELAY=0` keeps an MCP server from running one, and `LIME_AGENT_WEB_ORIGINS` admits a dev server that is not on `localhost` or `127.0.0.1` (exact origins, separated by spaces or commas).
+
+Keep the page's tab visible: browsers stop drawing hidden tabs, so screenshots, input and `wait_idle` wait for a frame that does not come.
+
+### Android
+
+An Android app has no launch environment, so build it with the agent on, as a debuggable build:
+
+```bash
+lime test android -debug -D lime-agent-autostart -D lime-agent-input
+```
+
+The MCP server finds `adb` (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, Lime's `ANDROID_SDK`, or `PATH`), reads each device's lime-agent apps with `adb shell run-as` (which only debuggable builds allow), forwards their ports with `adb forward`, and lists them as `android emulator-5554 pid 4321 "My Game"`. Set `ANDROID_SERIAL` to look at one device only, or `LIME_AGENT_ANDROID=0` not to look at all. `-D lime-agent-port=` and `-D lime-agent-ws-port=` fix the app's ports. `click` and `drag` take `touch: true` to use a finger, and `input_sequence` takes `touch_start`, `touch_move` and `touch_end`, on every platform.
+
 ## Connect your agent
 
 The command is the same everywhere: `haxelib run lime-agent mcp`.
@@ -165,9 +189,11 @@ lime-agent is for development builds on your own machine.
 
 - **Off unless you turn it on.** Without `LIME_AGENT=1` the app opens no socket. `-final` builds do not contain it at all.
 - **Watching and driving are separate.** Input needs `LIME_AGENT_INPUT=1` as well.
-- **Loopback only.** The app listens on `127.0.0.1` (one port for HTTP, one for the WebSocket), never on a network interface.
+- **Loopback only.** The app listens on `127.0.0.1` (one port for HTTP, one for the WebSocket), never on a network interface. On Android that is the device's loopback, which other apps on the device can reach as other programs on a PC can; the token stops them.
 - **A token on every request and every WebSocket connection.** Each launch makes a new random 32-byte token. It is written only to the registry file, which only your user can read (`%LOCALAPPDATA%\lime-agent\apps` on Windows; a `0700` directory with `0600` files on macOS and Linux). If the app cannot make the directory private, it does not write the token.
-- **Browsers are refused.** Any request with an `Origin` header, a `Host` other than the loopback address, or a non-JSON body is refused, so a web page cannot reach the app even if it guesses the port. A WebSocket upgrade with an `Origin` or a foreign `Host` is refused the same way.
+- **Browsers are refused.** Any request with an `Origin` header, a `Host` other than the loopback address, or a non-JSON body is refused, so a web page cannot reach the app even if it guesses the port. A WebSocket upgrade with an `Origin` or a foreign `Host` is refused the same way. A web page's own port, which the relay opens for it, refuses them too.
+- **Only your own pages reach the relay.** The relay is the one port meant for browsers, and it takes a page only from a loopback origin (`http://localhost:*`, `http://127.0.0.1:*`, `http://[::1]:*`, or one you list in `LIME_AGENT_WEB_ORIGINS`), with a loopback `Host`, carrying your web token in its first message. Browsers send a page's true origin and pages cannot change it, so a site on the internet, or one that points its name at 127.0.0.1, is refused before it can say anything, and cannot pose as an app to feed your agent what it likes.
+- **A web build without `-final` carries your web token.** Do not publish one. If one gets out, delete the `web-token` file and rebuild: the relay reads the file for every page, so the old token stops working. Even with the token, a page on another site is refused by its origin.
 - **No files, no commands.** The app answers only the operations listed above. It reads and writes no files except its own registry entry and crash record, and runs nothing.
 - **Sensitive screens are blocked.** Password fields are reported as `[masked]`. An app can mark a moment as sensitive (`LimeAgent.sensitive`), which blocks screenshots, the UI tree and input until it ends.
 - **The screenshot is the app's own framebuffer.** Other windows and the rest of your desktop are never captured.
@@ -197,7 +223,10 @@ OpenFL, Feathers UI and Graphaxe UI trees are built in. The Graphaxe tree lists 
 
 ## Limits
 
-- Native desktop builds through libhxcpp (Windows, macOS, Linux). HTML5 cannot listen on a socket; HashLink is not supported yet.
+- Native desktop builds through libhxcpp (Windows, macOS, Linux), Android builds through libhxcpp, and HTML5 builds through the relay. HashLink is not supported yet.
+- A web page answers every op except the WebSocket's `subscribe`: the relay does not pass pushed events on, and other tools reach a page only through its HTTP port. An error a page throws does not end it, so it is listed by `errors` and there is no crash record. Audio levels need decoded samples, which a browser keeps to itself for most sounds: those are listed without a level.
+- With crossbyte on the class path (lime-agent brings it), `haxe.Timer` is CrossByte's, and in a web build it never fires unless a CrossByte runtime is running; Lime's own uses of `haxe.Timer.delay` on HTML5 are affected too. This is CrossByte's to fix; lime-agent's page side does not use `haxe.Timer`.
+- Android apps are found only in debuggable builds (`-debug`), since the MCP server reads their registry entry with `run-as`.
 - The app answers from its frame loop. If the loop is stuck, the tools say the app is not responding, which is often the clue you need.
 - Screenshots read the window's OpenGL framebuffer. Vulkan windows need `LimeAgent.capture` or a framework adapter that captures (Graphaxe's does).
 - When an app dies on an uncaught exception, lime-agent writes a crash record first, and `errors` returns it. On Windows the dying app may show its own error box until you close it.
@@ -213,10 +242,12 @@ haxe run.hxml
 haxelib run lime build samples/basic windows
 haxelib run lime build samples/feathers windows
 cd samples/graphaxe && haxelib run graphaxe build windows && cd ../..
+haxelib run lime build samples/basic html5
+cd samples/graphaxe && haxelib run graphaxe build html5 && cd ../..
 haxe tests.hxml
 ```
 
-They launch the samples, check every endpoint over HTTP and the WebSocket (including the security refusals), drive the samples through the MCP server (dragging cards in the Graphaxe sample), and crash them on purpose to check the crash record. The Graphaxe sample needs Graphaxe and `haxelib dev lime-agent` pointing at the checkout; the tests skip it when it is not built. The samples build with libhxcpp, like any app that uses lime-agent.
+The web builds are opened in a headless Chrome, Edge or Chromium (`LIME_AGENT_TEST_BROWSER` names another), served from loopback, and reached through the relay of an MCP server; they are skipped when not built or when no browser is found. They launch the samples, check every endpoint over HTTP and the WebSocket (including the security refusals), drive the samples through the MCP server (dragging cards in the Graphaxe sample), and crash them on purpose to check the crash record. The Graphaxe sample needs Graphaxe and `haxelib dev lime-agent` pointing at the checkout; the tests skip it when it is not built. The samples build with libhxcpp, like any app that uses lime-agent.
 
 ## Protocol
 
