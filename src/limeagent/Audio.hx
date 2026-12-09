@@ -46,7 +46,7 @@ private class Sampler {
 		this.windowMs = windowMs;
 		this.durationMs = durationMs;
 		this.rateHz = rateHz;
-		started = next = Sys.time();
+		started = next = Agent.now();
 	}
 }
 
@@ -162,7 +162,7 @@ class Audio {
 	/** Once per frame. */
 	public static function pump():Void {
 		if (samplers.length == 0) return;
-		var now = Sys.time();
+		var now = Agent.now();
 		for (sampler in samplers.copy()) {
 			// The caller gave up: stop reading for it.
 			if (!sampler.request.waiting()) {
@@ -184,7 +184,7 @@ class Audio {
 	}
 
 	static function take(sampler:Sampler):Void {
-		var now = Sys.time();
+		var now = Agent.now();
 		var reading = snapshot(sampler.windowMs);
 		var slot = sampler.times.length;
 		sampler.times.push(Math.round((now - sampler.started) * 1000));

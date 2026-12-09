@@ -36,12 +36,23 @@ class Native {
 		#end
 	}
 
+	static function octal(mode:Int):String {
+		return '${(mode >> 6) & 7}${(mode >> 3) & 7}${mode & 7}';
+	}
+
 	/** True when the mode was applied; always true on Windows, where the profile ACL protects the registry. */
 	public static function chmod(path:String, mode:Int):Bool {
 		#if cpp
 		return untyped __cpp__("lime_agent_chmod({0}.utf8_str(), {1})", path, mode);
+		#elseif sys
+		// Neko (the relay): no chmod of its own.
+		if (Sys.systemName() == "Windows") return true;
+		var process = new sys.io.Process("chmod", [octal(mode), path]);
+		var code = process.exitCode();
+		process.close();
+		return code == 0;
 		#else
-		return Sys.systemName() == "Windows";
+		return false;
 		#end
 	}
 }

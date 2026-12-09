@@ -18,6 +18,8 @@ class McpServer {
 		+ "After input, call wait_idle before taking a screenshot. Input and commands need LIME_AGENT_INPUT=1.";
 
 	public static function run():Void {
+		// Web builds dial the relay; this server holds its port whenever no other process does.
+		Relay.background();
 		var input = Sys.stdin();
 		while (true) {
 			var line = try input.readLine() catch (_:haxe.io.Eof) break;
@@ -30,6 +32,8 @@ class McpServer {
 				if (message.id != null) send(Json.stringify({jsonrpc: "2.0", id: message.id, error: {code: -32603, message: Std.string(error)}}));
 			}
 		}
+		// Its pages leave the registry with it; another server's relay takes them when they redial.
+		if (Relay.current != null) try Relay.current.close() catch (_:Dynamic) {}
 	}
 
 	static function handle(message:Dynamic):Void {

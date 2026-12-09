@@ -49,8 +49,8 @@ class Main extends Application {
 	public function new() {
 		super();
 		#if lime_agent
-		LimeAgent.busy = () -> Sys.time() < busyUntil;
-		LimeAgent.sensitive = () -> Sys.time() < sensitiveUntil;
+		LimeAgent.busy = () -> haxe.Timer.stamp() < busyUntil;
+		LimeAgent.sensitive = () -> haxe.Timer.stamp() < sensitiveUntil;
 		LimeAgent.addInfo("clicks", () -> clicks);
 		LimeAgent.addInfo("typed", () -> typed);
 		LimeAgent.addInfo("lastKey", () -> lastKey);
@@ -140,8 +140,8 @@ class Main extends Application {
 		lastKey = (modifier.ctrlKey ? "ctrl+" : "") + (modifier.shiftKey ? "shift+" : "") + Std.string(key);
 		switch key {
 			case BACKSPACE: typed = typed.substr(0, typed.length - 1);
-			case F2: busyUntil = Sys.time() + 0.5;
-			case F3: sensitiveUntil = Sys.time() + 1.5;
+			case F2: busyUntil = haxe.Timer.stamp() + 0.5;
+			case F3: sensitiveUntil = haxe.Timer.stamp() + 1.5;
 			case F4:
 				#if lime_agent
 				LimeAgent.reportError("sample reported error");

@@ -165,14 +165,12 @@ class Endpoint {
 		return authorization != null && ConstantTime.equals(Bytes.ofString(authorization), token);
 	}
 
-	public static function parse(body:String):Dynamic {
-		var args:Dynamic = body == "" ? {} : try Json.parse(body) catch (_:Dynamic) throw "The body must be JSON.";
-		if (args == null || Type.typeof(args) != TObject) throw "The body must be a JSON object.";
-		return args;
+	public static inline function parse(body:String):Dynamic {
+		return Request.parse(body);
 	}
 
-	public static function error(code:String, message:String):String {
-		return Json.stringify({code: code, message: message});
+	public static inline function error(code:String, message:String):String {
+		return Request.error(code, message);
 	}
 
 	/** An HTTP failure is `{"error": {...}}`. */
@@ -228,7 +226,7 @@ private class Session {
 	}
 
 	function answer(id:Dynamic, status:Int, json:String):Void {
-		send('{"id":${Json.stringify(id)},"status":$status,${status == 200 ? '"result"' : '"error"'}:$json}');
+		send(Request.message(id, status, json));
 	}
 
 	public function send(text:String):Void {

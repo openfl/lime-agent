@@ -11,7 +11,11 @@ import lime.graphics.RenderContext;
 import lime.ui.MouseWheelMode;
 import lime.ui.Window;
 import limeagent.Adapter;
+#if js
+import limeagent.net.WebLink;
+#else
 import limeagent.net.Endpoint;
+#end
 import limeagent.net.Request;
 
 typedef LogEntry = {seq:Int, time:Float, level:String, message:String, ?source:String};
@@ -38,7 +42,7 @@ class Agent {
 	public static inline var PROTOCOL = 1;
 	static inline var PREFIX = "/lime-agent/v1/";
 	static var LEVELS = ["verbose", "debug", "trace", "info", "warn", "error"];
-	static var EVENTS = ["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"];
+	static var EVENTS = ["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text", "touch_start", "touch_move", "touch_end"];
 	static inline var CLOSED = "window_closed";
 
 	public static var logs(default, null) = new Journal<LogEntry>(1000);
@@ -46,7 +50,7 @@ class Agent {
 
 	static var app:Application;
 	static var window:Window;
-	static var server:Endpoint;
+	static var server:#if js WebLink #else Endpoint #end;
 	static var token:String;
 	static var id:String;
 	static var input = false;
@@ -64,6 +68,7 @@ class Agent {
 		dropped without being called.
 	**/
 	static var inputTimer:Null<haxe.Timer>;
+	static var inputInterval:Null<Int>;
 	static var waiters:Array<{request:Request, deadline:Float, quiet:Int, idleFrom:Int, started:Float, window:Null<Window>, closed:Null<Dynamic>}> = [];
 	/** Every window the app has opened, by id, with its last known title, so a closed one is named as closed. */
 	static var seen = new Map<Int, String>();
@@ -110,24 +115,105 @@ class Agent {
 		#if lime_agent_autostart
 		return true;
 		#else
-		return Sys.getEnv("LIME_AGENT") == "1";
+		return env("LIME_AGENT") == "1";
+		#end
+	}
+
+	/**
+		A launch setting: the environment on native builds; on the web, which has none, the page's query string, where
+		`LIME_AGENT_INPUT` is `lime-agent-input`.
+	**/
+	static function env(name:String):Null<String> {
+		#if js
+		var search = js.Browser.location == null ? null : js.Browser.location.search;
+		if (search == null || search == "") return null;
+		var wanted = StringTools.replace(name.toLowerCase(), "_", "-");
+		for (pair in search.substr(1).split("&")) {
+			var at = pair.indexOf("=");
+			var key = StringTools.urlDecode(at < 0 ? pair : pair.substr(0, at));
+			if (key == wanted) return at < 0 ? "" : StringTools.urlDecode(pair.substr(at + 1));
+		}
+		return null;
+		#else
+		return Sys.getEnv(name);
+		#end
+	}
+
+	/** Seconds on a steady clock, for deadlines and intervals. */
+	public static inline function now():Float {
+		return haxe.Timer.stamp();
+	}
+
+	/** A line for the developer: the console, or the browser's console on the web. */
+	public static function announce(line:String):Void {
+		#if js
+		js.Browser.console.log("[" + line + "]");
+		#else
+		Sys.println("[" + line + "]");
 		#end
 	}
 
 	static function start(target:Window):Void {
 		window = target;
-		input = #if lime_agent_input true #else Sys.getEnv("LIME_AGENT_INPUT") == "1" #end;
-		var envToken = Sys.getEnv("LIME_AGENT_TOKEN");
-		if (envToken == "") envToken = null;
-		if (envToken != null && envToken.length < 24) throw "LIME_AGENT_TOKEN must be at least 24 characters.";
-		token = envToken != null ? envToken : randomHex(32);
-		server = new Endpoint(envPort("LIME_AGENT_PORT"), envPort("LIME_AGENT_WS_PORT"), token, PREFIX, handle);
+		input = #if lime_agent_input true #else env("LIME_AGENT_INPUT") == "1" #end;
 		adapters = LimeAgent.adapters.concat(builtInAdapters());
+		#if js
+		server = new WebLink(relayPort(), {
+			op: "hello", protocol: PROTOCOL, app: {name: appName(), title: window.title, capabilities: capabilities(), lime: limeVersion(),
+				frameworks: frameworks(), url: js.Browser.location.href}
+		}, handle);
+		watchPage();
+		#else
+		startEndpoint();
+		#end
 		for (adapter in adapters) try adapter.install() catch (error:Dynamic) log("warn", 'lime-agent: ${adapter.name} hooks failed: $error');
 		for (open in openWindows()) hook(open);
+		#if js
+		// The browser's own timer, as the page side runs no CrossByte: with crossbyte on the class path, haxe.Timer is
+		// CrossByte's, which on the web waits for a CrossByte runtime that a page never starts.
+		inputInterval = js.Browser.window.setInterval(() -> if (server != null) pumpInput(), 0);
+		#else
 		inputTimer = new haxe.Timer(0);
 		// Not caught: an exception the app throws while handling input is the app's own uncaught error.
 		inputTimer.run = () -> if (server != null) pumpInput();
+		#end
+		#if js
+		var line = 'lime-agent dialing the relay on 127.0.0.1:${server.port}, input ${input ? "on" : "off"}';
+		log("info", line);
+		announce(line);
+		#end
+	}
+
+	#if js
+	/** The relay's port: `-D lime-agent-relay-port`, else `lime-agent-relay` in the query, else the default. */
+	static function relayPort():Int {
+		var fixed = haxe.macro.Compiler.getDefine("lime_agent_relay_port");
+		var text = fixed != null && fixed != "1" ? fixed : env("LIME_AGENT_RELAY");
+		if (text == null || text == "") return WebLink.DEFAULT_PORT;
+		var port = Std.parseInt(text);
+		if (port == null || port < 1024 || port > 65535) throw "The relay port must be between 1024 and 65535.";
+		return port;
+	}
+
+	/** Errors the page's frame loop throws reach the browser, not `Application.exec`: listed, not fatal, as the page lives on. */
+	static function watchPage():Void {
+		js.Browser.window.addEventListener("error", (event:js.html.ErrorEvent) -> {
+			var error:Dynamic = event.error != null ? event.error : event.message;
+			if (error == lastErrorValue) return;
+			var stack = event.error != null && Std.isOfType(event.error.stack, String) ? (event.error.stack : String).split("\n").slice(1).map(StringTools.trim) : [];
+			recordError(error, null, false, Std.isOfType(error, String) ? error : describe(error));
+			if (lastError != null && lastError.stack.length == 0) lastError.stack = stack;
+		});
+		js.Browser.window.addEventListener("unhandledrejection", (event:Dynamic) -> recordError(event.reason, null, false, "Unhandled rejection: " + describe(event.reason)));
+	}
+	#else
+	static function startEndpoint():Void {
+		var envToken = env("LIME_AGENT_TOKEN");
+		if (envToken == "") envToken = null;
+		if (envToken != null && envToken.length < 24) throw "LIME_AGENT_TOKEN must be at least 24 characters.";
+		token = envToken != null ? envToken : randomHex(32);
+		server = new Endpoint(envPort("LIME_AGENT_PORT", haxe.macro.Compiler.getDefine("lime_agent_port")),
+			envPort("LIME_AGENT_WS_PORT", haxe.macro.Compiler.getDefine("lime_agent_ws_port")), token, PREFIX, handle);
 		var pid = Native.pid();
 		id = pid > 0 ? Std.string(pid) : randomHex(8);
 		registryPath = try Registry.publish(id, {
@@ -140,12 +226,13 @@ class Agent {
 		var line = 'lime-agent listening on 127.0.0.1:${server.port} (WebSocket ${server.webSocketPort}), input ${input ? "on" : "off"}'
 			+ (registryPath == null ? "; not registered because the registry directory is not private" : "");
 		log("info", line);
-		Sys.println("[" + line + "]");
+		announce(line);
 	}
 
-	/** A fixed port from the environment, or 0 for a free one. */
-	static function envPort(name:String):Int {
-		var text = Sys.getEnv(name);
+	/** A fixed port from the environment, else from a compile-time define, or 0 for a free one. */
+	static function envPort(name:String, fixed:Null<String>):Int {
+		var text = env(name);
+		if ((text == null || text == "") && fixed != "1") text = fixed;
 		if (text == null || text == "") return 0;
 		var port = Std.parseInt(text);
 		if (port == null || port < 1024 || port > 65535) throw '$name must be between 1024 and 65535.';
@@ -156,6 +243,7 @@ class Agent {
 		var bytes:haxe.io.Bytes = crossbyte.crypto.SecureRandom.getSecureRandomBytes(length);
 		return bytes.toHex();
 	}
+	#end
 
 	static function builtInAdapters():Array<Adapter> {
 		var list:Array<Adapter> = [];
@@ -171,11 +259,17 @@ class Agent {
 	}
 
 	static function stop():Void {
+		#if !js
 		Registry.remove(registryPath);
 		Registry.release();
+		#end
 		registryPath = null;
 		if (inputTimer != null) inputTimer.stop();
 		inputTimer = null;
+		#if js
+		if (inputInterval != null) js.Browser.window.clearInterval(inputInterval);
+		inputInterval = null;
+		#end
 		if (server != null) try server.close() catch (_:Dynamic) {}
 		server = null;
 		failed = true;
@@ -188,7 +282,7 @@ class Agent {
 			try start(app.window) catch (error:Dynamic) {
 				failed = true;
 				log("error", 'lime-agent not started: $error');
-				Sys.println('[lime-agent not started: $error]');
+				announce('lime-agent not started: $error');
 			}
 			return;
 		}
@@ -224,7 +318,7 @@ class Agent {
 				var image = immediateCapture(target);
 				if (image != null) ok(request, encode(image, target));
 				else {
-					captures.push({request: request, deadline: Sys.time() + 3, window: target});
+					captures.push({request: request, deadline: now() + 3, window: target});
 					requestRender(target);
 				}
 			case "tree":
@@ -251,7 +345,7 @@ class Agent {
 					closed = args.window;
 					null;
 				};
-				waiters.push({request: request, deadline: Sys.time() + timeout / 1000, quiet: integer(args.quietFrames, 3, 1, 600), idleFrom: -1, started: Sys.time(),
+				waiters.push({request: request, deadline: now() + timeout / 1000, quiet: integer(args.quietFrames, 3, 1, 600), idleFrom: -1, started: now(),
 					window: target, closed: closed});
 			case "audio":
 				if (isSensitive()) throw new AgentError(423, "sensitive", "The app is showing something sensitive; inspection and input are blocked.");
@@ -462,7 +556,8 @@ class Agent {
 		}
 		if (image == null) return null;
 		// Framebuffer alpha is whatever the last clear left; the window itself is opaque.
-		var data = image.buffer.data;
+		// `data`, not `buffer.data`: a web capture is a canvas until its pixels are asked for.
+		var data = image.data;
 		var i = 3;
 		while (i < data.length) {
 			data[i] = 255;
@@ -473,7 +568,7 @@ class Agent {
 
 	static function pumpCaptures():Void {
 		if (captures.length == 0) return;
-		var now = Sys.time();
+		var now = now();
 		for (item in captures.copy()) {
 			if (!isOpen(item.window)) {
 				captures.remove(item);
@@ -535,6 +630,12 @@ class Agent {
 					result.push({type: type, dx: dx, dy: dy});
 				case "key_down", "key_up":
 					result.push({type: type, code: Keys.code(event.key), modifiers: Keys.modifiers(event.modifiers)});
+				case "touch_start", "touch_move", "touch_end":
+					var x = number(event.x), y = number(event.y);
+					if (x < 0 || y < 0 || x >= view.width || y >= view.height) throw 'Point $x,$y is outside the ${view.width}x${view.height} view.';
+					var finger = event.id == null ? 0 : event.id;
+					if (!Std.isOfType(finger, Int) || finger < 0 || finger > 9) throw "A touch id must be a whole number from 0 to 9.";
+					result.push({type: type, x: x, y: y, id: finger});
 				case "text":
 					if (!Std.isOfType(event.text, String) || (event.text : String).length > 16000) throw "text must be a string of at most 16000 characters.";
 					result.push({type: type, text: event.text});
@@ -595,6 +696,42 @@ class Agent {
 				window.onKeyUp.dispatch(event.code, event.modifiers);
 				sendPrecise(window, "onKeyUpPrecise", event.code, event.modifiers);
 			case "text": window.onTextInput.dispatch(event.text);
+			case "touch_start", "touch_move", "touch_end": sendTouch(event, target);
+		}
+	}
+
+	/** Fingers that are down, by id, as Lime reuses one `Touch` per finger. */
+	static var touches = new Map<Int, lime.ui.Touch>();
+
+	/**
+		Through Lime's `Touch` signals, as a finger on a phone arrives: the position as a fraction of the window, and the
+		move since the last event of that finger.
+	**/
+	static function sendTouch(event:Dynamic, target:Window):Void {
+		var point = inputPosition(target, event.x, event.y);
+		var x = target.width > 0 ? point.x / target.width : 0.0, y = target.height > 0 ? point.y / target.height : 0.0;
+		var finger:Int = event.id;
+		var touch = touches.get(finger);
+		switch (event.type : String) {
+			case "touch_start":
+				if (touch == null) touches.set(finger, touch = new lime.ui.Touch(x, y, finger, 0, 0, 1, 0));
+				touch.dx = touch.dy = 0;
+				touch.x = x;
+				touch.y = y;
+				touch.pressure = 1;
+				lime.ui.Touch.onStart.dispatch(touch);
+			default:
+				if (touch == null) touch = new lime.ui.Touch(x, y, finger, 0, 0, 1, 0);
+				touch.dx = x - touch.x;
+				touch.dy = y - touch.y;
+				touch.x = x;
+				touch.y = y;
+				if (event.type == "touch_move") lime.ui.Touch.onMove.dispatch(touch);
+				else {
+					touch.pressure = 0;
+					touches.remove(finger);
+					lime.ui.Touch.onEnd.dispatch(touch);
+				}
 		}
 	}
 
@@ -613,17 +750,19 @@ class Agent {
 		name, so stock Lime has nothing to find and lime-agent needs no fork to compile.
 	**/
 	static function sendPrecise(window:Window, name:String, code:Int, modifiers:Int):Void {
+		#if !js
 		var signal:Dynamic = Reflect.field(window, name);
 		if (signal == null) return;
 		// The clock native key events are stamped with, and that games compare them against: nanoseconds in that fork.
 		var timestamp = haxe.Int64.fromFloat(@:privateAccess lime._internal.backend.native.NativeCFFI.lime_system_get_timer());
 		Reflect.callMethod(signal, Reflect.field(signal, "dispatch"), [code, modifiers, timestamp]);
+		#end
 	}
 
 	static function pumpWaiters():Void {
 		if (waiters.length == 0) return;
 		var idle = inputs.length == 0 && !isBusy();
-		var now = Sys.time();
+		var now = now();
 		for (waiter in waiters.copy()) {
 			if (!idle) waiter.idleFrom = -1;
 			else if (waiter.idleFrom < 0) waiter.idleFrom = frame;
@@ -680,10 +819,12 @@ class Agent {
 		crashed = true;
 		if (stack == null) stack = Std.isOfType(error, haxe.Exception) ? (cast (cast error : haxe.Exception).stack : Array<StackItem>) : CallStack.exceptionStack();
 		recordError(error, stack, true, message);
+		#if !js
 		if (id != null) try Registry.writeCrash(id, {
 			pid: Native.pid(), name: appName(), time: Date.now().getTime(), message: lastError.message, stack: lastError.stack,
 			logs: logs.tail(50).map(entry -> '[${entry.level}] ${entry.message}')
 		}) catch (_:Dynamic) {}
+		#end
 		stop();
 	}
 
@@ -706,7 +847,7 @@ class Agent {
 	}
 
 	static function fail(request:Request, error:AgentError):Void {
-		if (request.waiting()) request.respond(error.status, Endpoint.error(error.code, error.message));
+		if (request.waiting()) request.respond(error.status, Request.error(error.code, error.message));
 	}
 
 	/** `fail` for code outside this file, which cannot make an `AgentError`. */
@@ -732,7 +873,12 @@ class Agent {
 	static function appName():String {
 		var name = app.meta.get("name");
 		if (name == null || name == "") name = app.meta.get("file");
-		return name == null || name == "" ? haxe.io.Path.withoutDirectory(haxe.io.Path.withoutExtension(Sys.programPath())) : name;
+		#if js
+		var program = js.Browser.location.pathname;
+		#else
+		var program = Sys.programPath();
+		#end
+		return name == null || name == "" ? haxe.io.Path.withoutDirectory(haxe.io.Path.withoutExtension(program)) : name;
 	}
 
 	static function limeVersion():String {

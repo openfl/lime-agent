@@ -12,6 +12,10 @@ class Registry {
 	public static function directory():String {
 		var custom = Sys.getEnv("LIME_AGENT_REGISTRY");
 		if (custom != null && custom != "") return Path.removeTrailingSlashes(custom);
+		#if (android && lime)
+		// The app's own storage (SDL's internal storage path), which the MCP server reads through `adb shell run-as`.
+		return Path.join([lime.system.System.applicationStorageDirectory, "lime-agent", "apps"]);
+		#end
 		var home = Sys.getEnv(Sys.systemName() == "Windows" ? "USERPROFILE" : "HOME");
 		return switch Sys.systemName() {
 			case "Windows":
@@ -46,27 +50,28 @@ class Registry {
 		if (path != null) try FileSystem.deleteFile(path) catch (_:Dynamic) {}
 	}
 
-	static var held:Null<sys.io.FileOutput>;
-	static var heldPath:Null<String>;
+	static var held = new Map<String, sys.io.FileOutput>();
 
 	/**
-		Keeps `<id>.lock` open for the app's lifetime. Windows refuses to delete a file another process has open, so a
-		reader that can delete it knows the app has ended without connecting to its port, which there takes about two
-		seconds to be refused.
+		Keeps `<id>.lock` open for the app's lifetime (or, in the relay, a page's). Windows refuses to delete a file
+		another process has open, so a reader that can delete it knows the app has ended without connecting to its
+		port, which there takes about two seconds to be refused.
 	**/
-	static function hold(path:String):Void {
-		if (held != null) return;
-		held = File.write(path);
-		heldPath = path;
+	public static function hold(path:String):Void {
+		if (held.exists(path)) return;
+		held.set(path, File.write(path));
 	}
 
-	/** The app's side of `hold`, when it stops. */
-	public static function release():Void {
-		if (held == null) return;
-		try held.close() catch (_:Dynamic) {}
-		held = null;
-		remove(heldPath);
-		heldPath = null;
+	/** The app's side of `hold`, when it stops: every lock this process holds, or the one beside `entryPath`. */
+	public static function release(?entryPath:String):Void {
+		var paths = entryPath != null ? [lockPath(entryPath)] : [for (path in held.keys()) path];
+		for (path in paths) {
+			var output = held.get(path);
+			if (output == null) continue;
+			try output.close() catch (_:Dynamic) {}
+			held.remove(path);
+			remove(path);
+		}
 	}
 
 	public static function lockPath(entryPath:String):String {
