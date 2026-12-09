@@ -12,10 +12,12 @@ class McpServer {
 	public static inline var VERSION = "0.4.0";
 	static var PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-	static var INSTRUCTIONS = "Inspect and drive running Lime/OpenFL apps that were launched with LIME_AGENT=1. "
+	static var INSTRUCTIONS = "Inspect and drive running Lime/OpenFL apps that were launched with LIME_AGENT=1, web builds opened with ?lime-agent=1, "
+		+ "and debuggable Android builds made with -D lime-agent-autostart. "
 		+ "Start with list_apps. Coordinates for click, drag, input_sequence and scroll are pixels in the screenshot image. "
 		+ "Use app_info to discover app commands and app_command to run them. "
-		+ "After input, call wait_idle before taking a screenshot. Input and commands need LIME_AGENT_INPUT=1.";
+		+ "After input, call wait_idle before taking a screenshot. Input and commands need LIME_AGENT_INPUT=1 (lime-agent-input=1 on the web, "
+		+ "-D lime-agent-input on Android). click and drag take touch: true to use a finger.";
 
 	public static function run():Void {
 		// Web builds dial the relay; this server holds its port whenever no other process does.
