@@ -67,7 +67,7 @@ class AndroidTests {
 			check(mcp.tool("errors", app).text.indexOf("sample reported error") >= 0, "errors");
 			RunTests.ok("click, tap, type, key, wait_idle, logs and errors on the device through MCP");
 
-			// Last: on the x86_64 emulator, Lime's PNG encoder crashes the app (zlib-ng's PCLMULQDQ CRC; see the README's Limits).
+			// Last: with Lime's debug libraries from before openfl/lime#2799, encoding the PNG crashed the app on the x86_64 emulator.
 			var shot = mcp.tool("screenshot", app);
 			check(shot.image != null, "screenshot: " + shot.text);
 			var image = RunTests.png(shot.image);
