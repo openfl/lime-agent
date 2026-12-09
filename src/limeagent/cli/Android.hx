@@ -59,7 +59,8 @@ class Android {
 		if (home == null) return null;
 		var config = Path.join([home, ".lime", "config.xml"]);
 		if (!FileSystem.exists(config)) return null;
-		var pattern = ~/<set\s+name="ANDROID_SDK"\s+value="([^"]+)"/;
+		// Lime writes `<define name="ANDROID_SDK" value="..." />`; `<set>` is accepted too.
+		var pattern = ~/<(?:define|set)\s+name="ANDROID_SDK"\s+value="([^"]+)"/;
 		return pattern.match(File.getContent(config)) ? pattern.matched(1) : null;
 	}
 
@@ -81,7 +82,8 @@ class Android {
 	**/
 	static var SCRIPT = "for p in $(pm list packages -3 2>/dev/null | cut -d: -f2); do "
 		+ "run-as $p sh -c 'for f in files/lime-agent/apps/*.json; do case $f in *.crash.json) ;; *) [ -f \"$f\" ] && echo \"@@lime-agent $0 $f\" && cat \"$f\" && echo;; esac; done' $p 2>/dev/null; "
-		+ "done";
+		// run-as fails for every package that is not debuggable; the last one's status is not the script's.
+		+ "done; true";
 
 	static function deviceApps(adb:String, serial:String):Array<Dynamic> {
 		var output = run(adb, ["-s", serial, "shell", SCRIPT]);

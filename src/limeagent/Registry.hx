@@ -34,6 +34,13 @@ class Registry {
 		if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir);
 		if (!makePrivate(dir, 0x1C0)) return null; // 0700
 		var path = Path.join([dir, id + ".json"]);
+		#if (android && lime)
+		// Only this app writes in its own storage, and only one process of it runs: any other entry is a run that was
+		// killed or crashed, whose forward would lead nowhere.
+		for (name in FileSystem.readDirectory(dir))
+			if (StringTools.endsWith(name, ".json") && !StringTools.endsWith(name, ".crash.json") || StringTools.endsWith(name, ".lock"))
+				try FileSystem.deleteFile(Path.join([dir, name])) catch (_:Dynamic) {}
+		#end
 		try hold(lockPath(path)) catch (_:Dynamic) {}
 		var temporary = path + ".tmp";
 		File.saveContent(temporary, Json.stringify(entry));

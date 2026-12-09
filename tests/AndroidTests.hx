@@ -48,28 +48,32 @@ class AndroidTests {
 
 			var info = Json.parse(mcp.tool("app_info", app).text);
 			check(info.app.name == "Lime Agent Sample" && info.input == true, "app_info: " + Json.stringify(info));
-			var shot = mcp.tool("screenshot", app);
-			check(shot.image != null, "screenshot: " + shot.text);
-			var image = RunTests.png(shot.image);
-			check(image.width == info.window.viewWidth && image.height == info.window.viewHeight, "screenshot at view size");
 			var tree = mcp.tool("ui_tree", app).text;
 			var counter = ~/Button #counter "Clicked 0" \[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\]/;
 			check(counter.match(tree), "ui_tree: " + tree);
 			var cx = Std.parseInt(counter.matched(1)) + Std.parseInt(counter.matched(3)) / 2, cy = Std.parseInt(counter.matched(2)) + Std.parseInt(counter.matched(4)) / 2;
-			RunTests.checkColor(image, Math.round(cx), Math.round(cy), 0x0066FF, "the blue button where the tree puts it");
-			RunTests.ok("app_info, a screenshot of the GLES framebuffer and the tree from the device");
+			RunTests.ok("app_info and the tree from the device");
 
 			check(!mcp.tool("click", {app: app.app, x: cx, y: cy}).isError, "click");
-			mcp.tool("wait_idle", app);
+			check(mcp.tool("wait_idle", app).text.indexOf("Idle") == 0, "wait_idle");
 			check(mcp.tool("ui_tree", app).text.indexOf('"Clicked 1"') >= 0, "the click reached the button");
-			RunTests.checkColor(RunTests.png(mcp.tool("screenshot", app).image), Math.round(cx), Math.round(cy), 0xFF8000, "orange after one click");
 			check(!mcp.tool("click", {app: app.app, x: cx, y: cy, touch: true}).isError, "tap");
 			var touches:Array<String> = Json.parse(mcp.tool("app_info", app).text).extra.touches;
 			check(touches.length == 2 && StringTools.startsWith(touches[0], "start 0 ") && StringTools.startsWith(touches[1], "end 0 "), "the tap reached the app's touch handlers: " + touches.join("; "));
 			mcp.tool("type", {app: app.app, text: "abc"});
 			check(mcp.tool("ui_tree", app).text.indexOf('#typed "abc"') >= 0, "type");
 			check(mcp.tool("logs", app).text.indexOf("[trace] clicked 1") >= 0, "logs");
-			RunTests.ok("click, tap, type and logs on the device through MCP");
+			mcp.tool("key", {app: app.app, key: "f4"});
+			check(mcp.tool("errors", app).text.indexOf("sample reported error") >= 0, "errors");
+			RunTests.ok("click, tap, type, key, wait_idle, logs and errors on the device through MCP");
+
+			// Last: on the x86_64 emulator, Lime's PNG encoder crashes the app (zlib-ng's PCLMULQDQ CRC; see the README's Limits).
+			var shot = mcp.tool("screenshot", app);
+			check(shot.image != null, "screenshot: " + shot.text);
+			var image = RunTests.png(shot.image);
+			check(image.width == info.window.viewWidth && image.height == info.window.viewHeight, "screenshot at view size");
+			RunTests.checkColor(image, Math.round(cx), Math.round(cy), 0xFF8000, "the orange button where the tree puts it");
+			RunTests.ok("a screenshot of the GLES framebuffer");
 
 			adbRun(adb, ["-s", serial, "shell", "am", "force-stop", PACKAGE]);
 			RunTests.waitFor(() -> mcp.tool("list_apps").text.indexOf('android $serial pid') < 0, 20, "the stopped app to leave list_apps");
