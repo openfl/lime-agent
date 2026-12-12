@@ -659,6 +659,8 @@ class RunTests {
 		ok("drag moves Graphaxe cards by their pointer events and drops them where asked; covered cards say so");
 		mcp.close();
 
+		graphaxeWindows(entry, one);
+
 		call(entry, "command", {name: "tone"});
 		var music:Dynamic = null;
 		waitFor(() -> (music = (call(entry, "audio").voices : Array<Dynamic>).filter(v -> v.playing)[0]) != null, 5, "the Graphaxe tone");
@@ -694,6 +696,77 @@ class RunTests {
 		close(app);
 		// Graphaxe logs the error it ended on beside the app's working directory, here the checkout.
 		try FileSystem.deleteFile(Path.join([root, "graphaxe-runtime-errors.log"])) catch (_:Dynamic) {}
+	}
+
+	/**
+		A second window beside the sample's own. Graphaxe updates and draws one after the other, so whichever it did last
+		is its current one, and not always the one asked about.
+	**/
+	static function graphaxeWindows(entry:Dynamic, one:(nodes:Array<Dynamic>, test:Dynamic->Bool, what:String) -> Dynamic):Void {
+		function named(nodes:Array<Dynamic>, name:String):Dynamic return one(nodes, n -> n.name == name, name);
+		function center(node:Dynamic):Dynamic return {x: node.x + node.width / 2, y: node.y + node.height / 2};
+		function press(from:Dynamic, to:Dynamic, ?window:Int):Dynamic {
+			var request:Dynamic = {events: [{type: "mouse_move", x: from.x, y: from.y}, {type: "mouse_down", x: from.x, y: from.y},
+				{type: "mouse_move", x: to.x, y: to.y}, {type: "mouse_up", x: to.x, y: to.y}]};
+			if (window != null) request.window = window;
+			return call(entry, "input", request);
+		}
+		call(entry, "command", {name: "side"});
+		var main:Dynamic = null, side:Dynamic = null;
+		// Its stage is there once Graphaxe has run its first frame.
+		waitFor(() -> {
+			var listed:Array<Dynamic> = call(entry, "windows").windows;
+			main = listed.filter(w -> w.main)[0];
+			side = listed.filter(w -> w.title == "Side")[0];
+			return side != null && side.viewWidth == 300;
+		}, 5, "the second Graphaxe window's stage");
+		check(main.viewWidth == 640 && main.viewHeight == 400 && side.viewWidth == 300 && side.viewHeight == 200 && side.main == false,
+			"each window's own view: " + Json.stringify([main, side]));
+		var id:Int = side.id;
+
+		// In turn, so that neither is right only because it was the last one drawn.
+		for (turn in 0...3) {
+			var tree = call(entry, "tree"), other = call(entry, "tree", {window: id});
+			check(tree.adapter == "graphaxe" && tree.width == 640 && tree.height == 400 && other.adapter == "graphaxe" && other.window == id
+				&& other.width == 300 && other.height == 200, "each tree is its own window's size");
+			var king = one(tree.nodes, n -> n.label == "card KH", "card KH"), button = named(other.nodes, "press");
+			check(Json.stringify(tree.nodes).indexOf('"press"') < 0, "the second window's button is not in the main window's tree");
+			check(button.text == "press" && button.x == 20 && button.y == 140 && button.width == 120 && button.covered == null, "the second window's button: " + Json.stringify(button));
+			check(Json.stringify(other.nodes).indexOf('"card KH"') < 0, "the main window's cards are not in the second's tree");
+			var shot = call(entry, "screenshot"), otherShot = call(entry, "screenshot", {window: id});
+			var image = png(shot.pngBase64), otherImage = png(otherShot.pngBase64);
+			check(image.width == 640 && image.height == 400 && otherImage.width == 300 && otherImage.height == 200 && otherShot.window == id, "each screenshot is its own window's size");
+			checkColor(image, king.x + 60, king.y + 60, 0xCC2222, "the king in the main window");
+			checkColor(image, 10, 390, 0x26262E, "the main window's background");
+			checkColor(otherImage, 10, 190, 0x553388, "the second window's background");
+		}
+		ok("with two Graphaxe windows, each one's view, tree and screenshot are its own");
+
+		var queen = named(call(entry, "tree").nodes, "queen"), from = center(queen);
+		press(from, {x: from.x - 100, y: from.y + 150});
+		call(entry, "wait_idle");
+		var moved = (call(entry, "info").extra.cards : Array<Dynamic>).filter(c -> c.name == "queen")[0];
+		check(moved.x == queen.x - 100 && moved.y == queen.y + 150, "a drag in the main window lands where asked: " + Json.stringify(moved));
+		var reset = center(named(call(entry, "tree").nodes, "reset"));
+		press(reset, reset);
+		var button = center(named(call(entry, "tree", {window: id}).nodes, "press"));
+		check(press(button, button, id).window == id, "input names its window");
+		press(button, button, id);
+		call(entry, "wait_idle");
+		var extra = call(entry, "info").extra;
+		check(extra.side.presses == 2, "clicks in the second window reach its button: " + Json.stringify(extra));
+		check((extra.cards : Array<Dynamic>).filter(c -> c.name == "queen" && c.x == queen.x).length == 1, "and one in the main window its own");
+		check(extra.side.windowSwaps == 0, "Graphaxe's current window is left as it was: " + Json.stringify(extra.side));
+		ok("input reaches each Graphaxe window at its own scale, and the app's current window is left alone");
+
+		var close = center(named(call(entry, "tree", {window: id}).nodes, "close"));
+		press(close, close, id);
+		waitFor(() -> (call(entry, "windows").windows : Array<Dynamic>).length == 1, 5, "the second window to close");
+		expectError(entry, "tree", {window: id}, 410, "window_closed");
+		var alone = png(call(entry, "screenshot").pngBase64);
+		check(alone.width == 640 && alone.height == 400, "the main window's screenshot once the second is closed");
+		checkColor(alone, 10, 390, 0x26262E, "the main window's background once the second is closed");
+		ok("a Graphaxe window that closes is reported as closed, and the main one carries on");
 	}
 
 	// Apps

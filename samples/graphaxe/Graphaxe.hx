@@ -1,5 +1,6 @@
 package;
 
+import gx.build.Define;
 import gx.build.Project;
 import gx.build.ProjectSpec;
 import gx.build.ProjectSpec.AssetRule;
@@ -13,6 +14,8 @@ class Graphaxe {
 		.named("Main")
 		.source("src")
 		.library(LibrarySpec.haxelib("lime-agent"))
+		// For the second window
+		.define(Define.multiwindow())
 		.identity("LimeAgentGraphaxe", "Lime Agent Graphaxe Sample")
 		// Android needs a dotted application id.
 		.packageName("org.limeagent.graphaxe")

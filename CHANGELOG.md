@@ -50,6 +50,9 @@
   catches them and shows its own error box. The Graphaxe adapter now listens for `UncaughtErrorEvent.UNCAUGHT_ERROR`
   on each runtime and lists every one with its phase and stack, without marking it handled. One no listener in the app
   handles ends the app, so it is recorded as the crash, before Graphaxe's error box opens.
+- With several Graphaxe windows open, a screenshot or tree of the main one could be another's, with clicks scaled to the
+  other's size, and the others had no tree at all. The Graphaxe adapter now acts on the window it is asked about, and
+  describes every window Graphaxe runs. Looking at one leaves the app's current window as it was.
 - `onUpdate` listeners take no frame time, so lime-agent compiles against Lime forks that pass it as a `Float`.
 
 ## 0.4.0 - 2026-11-01

@@ -11,6 +11,8 @@ import lime.app.Application;
 import lime.graphics.Image;
 import limeagent.Adapter;
 
+// lime.ui.Window is written in full: importing it brings its module's own `Stage`, which hides Graphaxe's.
+
 /** Graphaxe's display tree, controls and game objects alike. Captures through Graphaxe's own render target, so any backend works. */
 class GraphaxeAdapter extends Adapter {
 	public function new() {
@@ -67,39 +69,81 @@ class GraphaxeAdapter extends Adapter {
 		return kind == null || kind == "gx.errors.GraphaxeError" || kind == "haxe.Exception" ? error.message : '$kind: ${error.message}';
 	}
 
+	/** The main window, and any the app opens with `new gx.runtime.Window`. */
+	override public function handles(target:lime.ui.Window):Bool {
+		return hostOf(target) != null || super.handles(target);
+	}
+
+	/** Graphaxe's own window for `target`, or null: the window of an OpenFL app with a `GraphaxeView` in it has none. */
+	static function hostOf(target:Null<lime.ui.Window>):Null<gx.runtime.Window> {
+		for (host in gx.runtime.Window.windows) if (host.nativeWindow == target) return host;
+		return null;
+	}
+
+	/**
+		The runtime drawing in the window asked about; a window has none until its first frame. `GraphaxeRuntime.current`
+		may be another window's, as it is that of the last one updated or drawn, so it only answers for one in no window
+		of Graphaxe's own.
+	**/
+	function runtime():Null<GraphaxeRuntime> {
+		var host = hostOf(window);
+		if (host != null) return host.runtime;
+		var current = GraphaxeRuntime.current;
+		return current == null || current.window == null ? current : null;
+	}
+
+	/**
+		Calls `read` with the window asked about made Graphaxe's current one, so that drawing goes to its context and text
+		is measured for it. Afterwards the window that was current before is current again: an app's timers act on the
+		current window, and an agent looking at the app should not change which one that is.
+	**/
+	function inWindow<T>(read:GraphaxeRuntime->T):T {
+		var host = hostOf(window), previous = gx.runtime.Window.current;
+		function restore():Void if (previous != null && previous != host) previous.activate();
+		if (host != null) host.activate();
+		var result = try read(runtime()) catch (error:Dynamic) {
+			restore();
+			throw error;
+		}
+		restore();
+		return result;
+	}
+
 	override public function active():Bool {
-		return GraphaxeRuntime.current != null && GraphaxeRuntime.current.stage != null;
+		var runtime = runtime();
+		return runtime != null && runtime.stage != null;
 	}
 
 	override public function viewSize():Null<{width:Int, height:Int}> {
 		if (!active()) return null;
-		var stage = GraphaxeRuntime.current.stage;
+		var stage = runtime().stage;
 		return {width: stage.stageWidth, height: stage.stageHeight};
 	}
 
 	override public function inputPosition(x:Float, y:Float):Null<{x:Float, y:Float}> {
-		var runtime = GraphaxeRuntime.current;
-		var host = runtime.window;
-		if (host == null || host.nativeWindow != window) return null;
-		var bounds = host.getStageViewBounds();
+		var host = hostOf(window);
+		if (host == null || !active()) return null;
+		var stage = runtime().stage, bounds = host.getStageViewBounds();
 		return {
-			x: bounds.x + x * bounds.width / runtime.stage.stageWidth,
-			y: bounds.y + y * bounds.height / runtime.stage.stageHeight
+			x: bounds.x + x * bounds.width / stage.stageWidth,
+			y: bounds.y + y * bounds.height / stage.stageHeight
 		};
 	}
 
 	override public function capture():Null<Image> {
 		if (!active()) return null;
-		var pixels = GraphaxeRuntime.current.capture(1);
-		if (pixels == null) return null;
-		try {
-			var image = pixels.image.clone();
-			pixels.dispose();
-			return image;
-		} catch (error:Dynamic) {
-			pixels.dispose();
-			throw error;
-		}
+		return inWindow(runtime -> {
+			var pixels = runtime.capture(1);
+			if (pixels == null) return null;
+			try {
+				var image = pixels.image.clone();
+				pixels.dispose();
+				return image;
+			} catch (error:Dynamic) {
+				pixels.dispose();
+				throw error;
+			}
+		});
 	}
 
 	/**
@@ -129,10 +173,12 @@ class GraphaxeAdapter extends Adapter {
 	**/
 	override public function tree(options:TreeOptions):Null<Array<TreeNode>> {
 		if (!active()) return null;
-		var stage = GraphaxeRuntime.current.stage;
-		var nodes = [];
-		children(stage, stage, nodes, options, 0, stage.visible && stage.interactive && stage.interactiveChildren);
-		return nodes;
+		return inWindow(runtime -> {
+			var stage = runtime.stage;
+			var nodes = [];
+			children(stage, stage, nodes, options, 0, stage.visible && stage.interactive && stage.interactiveChildren);
+			return nodes;
+		});
 	}
 
 	/** Lists a container's children into `out`, and returns how many the limits left out. */

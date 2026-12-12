@@ -113,7 +113,7 @@ LimeAgent.label = object -> ...;                       // a short name for a dis
 LimeAgent.setStateHooks(snapshot, restore);            // phase 2; stored, unused in phase 1
 ```
 
-Adapters the app adds come first. An adapter's `window` is the window the current call is about, and `handles(window)` says whether it can describe that window; by default only the main window, so an adapter written before 0.4.0 is never asked about a dialog. The OpenFL and Feathers adapters describe any window with an OpenFL stage. `LimeAgent.capture` is called with the window to capture. Built-in tree adapters, picked automatically by what is compiled in (most specific first): **Graphaxe** (every visible object, controls and game objects alike), **Feathers UI** (`feathers.controls.*`), **OpenFL** display list (any `DisplayObject`, `TextField` text). Password fields are always reported as `[masked]`. A plain Lime app without a framework has no tree unless it adds an adapter.
+Adapters the app adds come first. An adapter's `window` is the window the current call is about, and `handles(window)` says whether it can describe that window; by default only the main window, so an adapter written before 0.4.0 is never asked about a dialog. The OpenFL and Feathers adapters describe any window with an OpenFL stage, and the Graphaxe adapter any window Graphaxe runs. `LimeAgent.capture` is called with the window to capture. Built-in tree adapters, picked automatically by what is compiled in (most specific first): **Graphaxe** (every visible object, controls and game objects alike), **Feathers UI** (`feathers.controls.*`), **OpenFL** display list (any `DisplayObject`, `TextField` text). Password fields are always reported as `[masked]`. A plain Lime app without a framework has no tree unless it adds an adapter.
 
 The library has no file access beyond its own registry and crash records, runs no commands, and serves no files.
 
@@ -208,7 +208,7 @@ The native endpoint runs as it is inside an Android app (libhxcpp, crossbyte). W
 
 ## 10. Status
 
-Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime), `samples/feathers` (OpenFL and Feathers UI, with a dialog in a window of its own) and `samples/graphaxe` (a Graphaxe scene of cards to drag) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.
+Built and tested on Windows 10 with libhxcpp 6.0.0, crossbyte 1.0.0, Lime 8.4.0, OpenFL 9.5.2 and Feathers UI 1.3.0: `samples/basic` (plain Lime), `samples/feathers` (OpenFL and Feathers UI, with a dialog in a window of its own) and `samples/graphaxe` (a Graphaxe scene of cards to drag, with a second window) pass `haxe tests.hxml` over HTTP, the WebSocket and the MCP server. The macOS and Linux paths (registry location, `chmod` and its check, `/dev/urandom`) have not been built yet.
 
 Web builds (2026-12-09): the HTML5 builds of `samples/basic` and `samples/graphaxe` run in headless Chrome with WebGL from SwiftShader and pass the web tests through an MCP server's relay: the relay's refusals, the page port's refusals, and screenshot, tree, click, type, key, scroll, drag, touch, logs, errors, commands and audio through the MCP tools. Tested on Windows only; Edge, Firefox and Safari have not been tried (Firefox and Safari send the same `Origin` on a WebSocket upgrade, so the checks should hold).
 

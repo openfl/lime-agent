@@ -1,5 +1,6 @@
 package;
 
+import gx.GraphaxeConfig;
 import gx.audio.PlaybackOptions;
 import gx.display.Quad;
 import gx.display.Sprite;
@@ -8,10 +9,12 @@ import gx.events.PointerEvent;
 import gx.events.PointerPhase;
 import gx.events.UncaughtErrorEvent;
 import gx.runtime.GraphaxeRuntime;
+import gx.runtime.Window;
 import gx.text.TextField;
 import gx.text.TextFormat;
 import gx.ui.Button;
 import gx.utils.Align;
+import gx.utils.ScaleMode;
 #if lime_agent
 import limeagent.LimeAgent;
 #end
@@ -19,7 +22,7 @@ import limeagent.LimeAgent;
 /**
 	A Graphaxe scene drawn the way a game draws one: cards made of quads and text, a pile to drop them on,
 	one card partly under another, a decoration that lets clicks through, a hidden object and a button.
-	Cards can be dragged; one dropped over the pile snaps onto it.
+	Cards can be dragged; one dropped over the pile snaps onto it. A second window can be opened beside it.
 **/
 class Main extends Sprite {
 	public static inline var PILE_X = 480;
@@ -29,6 +32,11 @@ class Main extends Sprite {
 	var pile:Quad;
 	/** Thrown on the next frame, inside Graphaxe, which catches it. */
 	var pendingError:Null<String>;
+	var side:Null<Side>;
+	#if lime_agent
+	/** Frames in which the agent left another window as Graphaxe's current one than it found. */
+	var windowSwaps = 0;
+	#end
 
 	public function new() {
 		super();
@@ -38,6 +46,15 @@ class Main extends Sprite {
 		LimeAgent.addInfo("cards", () -> [for (card in cards) {name: card.name, label: card.label, x: card.x, y: card.y}]);
 		LimeAgent.addCommand("throw_handled", _ -> pendingError = "sample handled error");
 		LimeAgent.addCommand("crash", _ -> pendingError = "sample graphaxe crash");
+		LimeAgent.addCommand("side", _ -> {
+			side = new Side();
+			return true;
+		});
+		LimeAgent.addInfo("side", () -> {presses: side == null ? 0 : side.presses, windowSwaps: windowSwaps});
+		// The agent's turn each frame is an `onUpdate` listener at -100000; these run just before it and just after.
+		var current:Window = null;
+		lime.app.Application.current.onUpdate.add(_ -> current = Window.current, false, -99999);
+		lime.app.Application.current.onUpdate.add(_ -> if (Window.current != current) windowSwaps++, false, -100001);
 		// The tone as music at volume 0.5, looping; a known level for `audio`.
 		LimeAgent.addCommand("tone", args -> {
 			var audio = GraphaxeRuntime.current.audio;
@@ -138,6 +155,34 @@ class Main extends Sprite {
 				}
 			default:
 		}
+	}
+}
+
+/** What the second window draws. Its stage is another size than the main one's, and the window is half as big again as its stage. */
+class Side extends Sprite {
+	public static inline var WIDTH = 300;
+	public static inline var HEIGHT = 200;
+
+	public var presses(default, null) = 0;
+
+	public function new() {
+		super();
+		addChild(new Quad(WIDTH, HEIGHT, 0x553388));
+		button("press", 20, () -> presses++);
+		var config = new GraphaxeConfig(WIDTH, HEIGHT);
+		config.scaleMode = ScaleMode.SHOW_ALL;
+		var window = new Window(this, {title: "Side", width: 450, height: 300}, config);
+		button("close", 160, window.close);
+	}
+
+	function button(name:String, x:Float, act:Void->Void):Void {
+		var button = new Button(name);
+		button.name = name;
+		button.setSize(120, 36);
+		button.x = x;
+		button.y = 140;
+		button.addEventListener(Event.TRIGGERED, _ -> act());
+		addChild(button);
 	}
 }
 
