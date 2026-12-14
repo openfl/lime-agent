@@ -570,7 +570,8 @@ class Tools {
 			var line = '  #${voice.id} ${voice.group != null ? voice.group : voice.kind}';
 			if (voice.name != null) line += ' "${voice.name}"';
 			line += voice.ended == true ? " ended" : voice.playing ? " playing" : voice.paused ? " paused" : " stopped";
-			line += ' at ${seconds(voice.positionMs)} of ${seconds(voice.lengthMs)}';
+			// A web page doesn't always know how long a sound is.
+			if (voice.positionMs != null) line += ' at ${seconds(voice.positionMs)}' + (voice.lengthMs == null ? "" : ' of ${seconds(voice.lengthMs)}');
 			if (voice.loops != 0) line += voice.loops < 0 ? ", looping" : ', ${voice.loops} more loops';
 			line += ', gain ${fixed(voice.gain)}';
 			if (voice.volume != null) line += ' (volume ${fixed(voice.volume)})';
